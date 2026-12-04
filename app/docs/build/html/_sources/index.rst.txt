@@ -190,6 +190,73 @@ Vistas e historial de transacciones
    :undoc-members:
    :show-inheritance:
 
+Reportes de transacciones y ganancias
+-------------------------------------
+
+Los reportes y el tablero están disponibles para usuarios con el rol
+Analista Cambiario o Administrador.
+
+Reporte de transacciones
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Muestra las operaciones del conversor y los cambios de caja en listados
+separados. Se puede filtrar por rango de fechas, divisa, canal, tipo de
+operación y estado. Para el conversor se usa la fecha de creación y para
+los cambios de caja, la fecha del movimiento.
+
+Reporte y tablero de ganancias
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+El reporte de ganancias muestra el detalle y los totales en guaraníes
+(PYG). Para el conversor toma las transacciones pagadas por fecha de
+finalización y excluye las reembolsadas. Para caja toma los cambios
+vigentes por fecha del movimiento. El margen se calcula a partir de las
+tasas base y aplicadas y la cantidad de divisa. En un cambio cruzado de
+caja se suman los márgenes de compra y venta.
+
+El tablero abre con el período comprendido entre el primer día del mes y
+la fecha actual. Permite cambiar el rango, la divisa y el canal. Muestra
+la ganancia total, la cantidad de operaciones con margen calculado y la
+cantidad de operaciones sin datos de margen. El enlace al reporte de
+detalle conserva los filtros.
+
+El gráfico de línea muestra la ganancia diaria en PYG y se acompaña de
+una tabla con los datos por día. Los días sin operaciones se representan
+con cero. Una × marca los días con operaciones cuyo margen no pudo
+calcularse. Las barras por divisa muestran el margen acumulado del
+período seleccionado por divisa o par de divisas.
+
+Grafana y datos de prueba del hito 8
+------------------------------------
+
+El botón **Ver en Grafana · Más reportes** abre el tablero **Ganancias**
+en ``localhost:3002`` con el rango inicial de los últimos 60 días.
+El tablero se incluye en
+``grafana/dashboards/global_exchange_hito8.json`` y la configuración
+de la fuente de datos, en
+``grafana/provisioning/datasources/postgres.yml``. La fuente
+**PostgreSQL Global Exchange** apunta a la base ``gblex`` en
+``db:5432`` y utiliza la variable ``GF_DB_PASSWORD`` para la contraseña.
+
+Los paneles muestran la ganancia total estimada por margen cambiario,
+la evolución diaria de ganancias por divisa, las tasas de compra y
+venta, el volumen diario de compras y ventas, la distribución de
+operaciones por estado y divisa y el detalle de transacciones y ganancias.
+
+El script ``app/scripts/seed_mas_atras.py`` genera transacciones de prueba
+anteriores al registro más antiguo y facturas de prueba para las
+operaciones pagadas. ``SEED_SALTO_DIAS`` controla el salto hacia atrás
+(10 días como mínimo y por defecto), ``SEED_VENTANA_DIAS`` la amplitud
+de la ventana (9 días por defecto) y ``SEED_CANTIDAD_TX`` la cantidad
+de transacciones (40 por defecto).
+
+Al ejecutarse, el script también recalcula y guarda ambas tasas en
+transacciones existentes que tengan al menos una tasa faltante. Registra
+la referencia, la divisa, las tasas y su origen en la salida. El origen
+``TASA_ACTUAL_BD`` indica que se usó el último registro de tasa de la
+divisa y ``PREDETERMINADA_FALLBACK`` indica que se usaron valores
+predeterminados. Las cifras generadas sirven para probar los reportes.
+
 Índices
 -------
 

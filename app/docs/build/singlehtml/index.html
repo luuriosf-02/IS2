@@ -1198,6 +1198,64 @@ association with the field named “__all__”.</p>
 
 </section>
 </section>
+<section id="reportes-de-transacciones-y-ganancias">
+<h2>Reportes de transacciones y ganancias<a class="headerlink" href="#reportes-de-transacciones-y-ganancias" title="Enlace permanente a este encabezado">¶</a></h2>
+<p>Los reportes y el tablero están disponibles para usuarios con el rol
+Analista Cambiario o Administrador.</p>
+<section id="reporte-de-transacciones">
+<h3>Reporte de transacciones<a class="headerlink" href="#reporte-de-transacciones" title="Enlace permanente a este encabezado">¶</a></h3>
+<p>Muestra las operaciones del conversor y los cambios de caja en listados
+separados. Se puede filtrar por rango de fechas, divisa, canal, tipo de
+operación y estado. Para el conversor se usa la fecha de creación y para
+los cambios de caja, la fecha del movimiento.</p>
+</section>
+<section id="reporte-y-tablero-de-ganancias">
+<h3>Reporte y tablero de ganancias<a class="headerlink" href="#reporte-y-tablero-de-ganancias" title="Enlace permanente a este encabezado">¶</a></h3>
+<p>El reporte de ganancias muestra el detalle y los totales en guaraníes
+(PYG). Para el conversor toma las transacciones pagadas por fecha de
+finalización y excluye las reembolsadas. Para caja toma los cambios
+vigentes por fecha del movimiento. El margen se calcula a partir de las
+tasas base y aplicadas y la cantidad de divisa. En un cambio cruzado de
+caja se suman los márgenes de compra y venta.</p>
+<p>El tablero abre con el período comprendido entre el primer día del mes y
+la fecha actual. Permite cambiar el rango, la divisa y el canal. Muestra
+la ganancia total, la cantidad de operaciones con margen calculado y la
+cantidad de operaciones sin datos de margen. El enlace al reporte de
+detalle conserva los filtros.</p>
+<p>El gráfico de línea muestra la ganancia diaria en PYG y se acompaña de
+una tabla con los datos por día. Los días sin operaciones se representan
+con cero. Una × marca los días con operaciones cuyo margen no pudo
+calcularse. Las barras por divisa muestran el margen acumulado del
+período seleccionado por divisa o par de divisas.</p>
+</section>
+</section>
+<section id="grafana-y-datos-de-prueba-del-hito-8">
+<h2>Grafana y datos de prueba del hito 8<a class="headerlink" href="#grafana-y-datos-de-prueba-del-hito-8" title="Enlace permanente a este encabezado">¶</a></h2>
+<p>El botón <strong>Ver en Grafana · Más reportes</strong> abre el tablero <strong>Ganancias</strong>
+en <code class="docutils literal notranslate"><span class="pre">localhost:3002</span></code> con el rango inicial de los últimos 60 días.
+El tablero se incluye en
+<code class="docutils literal notranslate"><span class="pre">grafana/dashboards/global_exchange_hito8.json</span></code> y la configuración
+de la fuente de datos, en
+<code class="docutils literal notranslate"><span class="pre">grafana/provisioning/datasources/postgres.yml</span></code>. La fuente
+<strong>PostgreSQL Global Exchange</strong> apunta a la base <code class="docutils literal notranslate"><span class="pre">gblex</span></code> en
+<code class="docutils literal notranslate"><span class="pre">db:5432</span></code> y utiliza la variable <code class="docutils literal notranslate"><span class="pre">GF_DB_PASSWORD</span></code> para la contraseña.</p>
+<p>Los paneles muestran la ganancia total estimada por margen cambiario,
+la evolución diaria de ganancias por divisa, las tasas de compra y
+venta, el volumen diario de compras y ventas, la distribución de
+operaciones por estado y divisa y el detalle de transacciones y ganancias.</p>
+<p>El script <code class="docutils literal notranslate"><span class="pre">app/scripts/seed_mas_atras.py</span></code> genera transacciones de prueba
+anteriores al registro más antiguo y facturas de prueba para las
+operaciones pagadas. <code class="docutils literal notranslate"><span class="pre">SEED_SALTO_DIAS</span></code> controla el salto hacia atrás
+(10 días como mínimo y por defecto), <code class="docutils literal notranslate"><span class="pre">SEED_VENTANA_DIAS</span></code> la amplitud
+de la ventana (9 días por defecto) y <code class="docutils literal notranslate"><span class="pre">SEED_CANTIDAD_TX</span></code> la cantidad
+de transacciones (40 por defecto).</p>
+<p>Al ejecutarse, el script también recalcula y guarda ambas tasas en
+transacciones existentes que tengan al menos una tasa faltante. Registra
+la referencia, la divisa, las tasas y su origen en la salida. El origen
+<code class="docutils literal notranslate"><span class="pre">TASA_ACTUAL_BD</span></code> indica que se usó el último registro de tasa de la
+divisa y <code class="docutils literal notranslate"><span class="pre">PREDETERMINADA_FALLBACK</span></code> indica que se usaron valores
+predeterminados. Las cifras generadas sirven para probar los reportes.</p>
+</section>
 <section id="indices">
 <h2>Índices<a class="headerlink" href="#indices" title="Link to this heading">¶</a></h2>
 <ul class="simple">
