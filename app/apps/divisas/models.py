@@ -43,6 +43,14 @@ class TasaCambio(models.Model):
     moneda = models.ForeignKey(Moneda, on_delete=models.CASCADE, related_name='tasas')
     tasa_compra = models.DecimalField(max_digits=12, decimal_places=4)
     tasa_venta = models.DecimalField(max_digits=12, decimal_places=4)
+    tasa_referencia = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        verbose_name='Tasa de referencia',
+        help_text='Tasa de referencia fijada por el analista para el cálculo de ganancias.',
+    )
     fecha_actualizacion = models.DateTimeField(auto_now=True)
     usuario_modificador = models.ForeignKey(
         settings.AUTH_USER_MODEL, 
@@ -55,7 +63,8 @@ class TasaCambio(models.Model):
         ordering = ['-fecha_actualizacion']
 
     def __str__(self):
-        return f"{self.moneda.codigo} - Compra: {self.tasa_compra} / Venta: {self.tasa_venta}"
+        ref = f" / Ref: {self.tasa_referencia}" if self.tasa_referencia else ""
+        return f"{self.moneda.codigo} - Compra: {self.tasa_compra} / Venta: {self.tasa_venta}{ref}"
 
 class Notificacion(models.Model):
     """SCRUM-67: Notificaciones in-app de variación de tasas"""

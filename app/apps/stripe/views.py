@@ -59,6 +59,13 @@ def create_checkout_session(request):
             mode="setup",
             currency="usd",
             customer=customer_id,
+            payment_method_options={
+                "us_bank_account": {
+                    "financial_connections": {
+                        "permissions": ["payment_method"],
+                    },
+                },
+            },
             success_url=return_url,
             cancel_url=return_url,
         )
@@ -78,7 +85,9 @@ def create_checkout_session(request):
         )
         return redirect("payments:lista")
 
-    return redirect(session.url, code=303)
+    response = redirect(session.url)
+    response.status_code = 303
+    return response
 
 
 @login_required

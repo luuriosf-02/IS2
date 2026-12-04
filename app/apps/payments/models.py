@@ -16,6 +16,8 @@ class MedioPago(models.Model):
         ("CREDITO", "Tarjeta de crédito"),
         ("DEBITO", "Tarjeta de débito"),
         ("BILLETERA", "Billetera electrónica"),
+        ("BANCO", "Cuenta bancaria"),
+        ("LINK", "Stripe Link"),
     ]
 
     MARCA_CHOICES = [
@@ -69,10 +71,14 @@ class MedioPago(models.Model):
     )
 
     mes_vencimiento = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
         verbose_name="Mes de vencimiento",
     )
 
     anio_vencimiento = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
         verbose_name="Año de vencimiento",
     )
 
@@ -97,6 +103,8 @@ class MedioPago(models.Model):
     )
 
     def __str__(self):
+        if self.tipo == "LINK":
+            return self.alias or "Stripe Link"
         return (
             f"{self.get_marca_display()} "
             f"terminada en {self.ultimos_cuatro}"

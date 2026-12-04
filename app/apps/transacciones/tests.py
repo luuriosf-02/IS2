@@ -12,6 +12,7 @@ from apps.clientes.models import Cliente
 from apps.divisas.models import Moneda, TasaCambio
 from apps.facturacion.models import FacturaElectronica
 from apps.payments.models import ClienteStripeCustomer, MedioPago
+from apps.stripe.services import stripe_payment_error_details
 
 from .models import Transaccion
 
@@ -137,6 +138,54 @@ class TransaccionLifecycleTest(TestCase):
         session["oidc_id_token_expiration"] = time.time() + 3600
         session.save()
 
+    def test_clave_idempotente_cambia_si_cambia_el_payload(self):
+        from apps.stripe.services import _payment_intent_idempotency_key
+
+        parameters = {
+            "amount": 71000,
+            "currency": "pyg",
+            "off_session": False,
+            "payment_method": "pm_link_test",
+        }
+        transaction = self.crear_transaccion("IDEMPOTENCIA-LINK")
+        primera = _payment_intent_idempotency_key(transaction, self.medio_pago, parameters)
+        reintento_igual = _payment_intent_idempotency_key(
+            transaction,
+            self.medio_pago,
+            parameters,
+        )
+        payload_cambiado = _payment_intent_idempotency_key(
+            transaction,
+            self.medio_pago,
+            {**parameters, "off_session": True},
+        )
+
+        self.assertEqual(primera, reintento_igual)
+        self.assertNotEqual(primera, payload_cambiado)
+
+    def test_extrae_causa_del_payment_intent_en_error_stripe(self):
+        error = Mock(
+            json_body={
+                "error": {
+                    "payment_intent": {
+                        "id": "pi_link_error",
+                        "last_payment_error": {
+                            "code": "payment_method_not_available",
+                            "decline_code": "currency_not_supported",
+                            "message": "The payment method does not support this currency.",
+                        },
+                    },
+                },
+            }
+        )
+
+        details = stripe_payment_error_details(error)
+
+        self.assertEqual(details["payment_intent_id"], "pi_link_error")
+        self.assertEqual(details["payment_error_code"], "payment_method_not_available")
+        self.assertEqual(details["payment_decline_code"], "currency_not_supported")
+        self.assertIn("does not support this currency", details["payment_error_message"])
+
     @patch("apps.stripe.services.stripe.PaymentIntent.create")
     @patch("apps.transacciones.views.issue_invoice_for_paid_transaction")
     def test_calculo_no_guarda_hasta_efectuar_y_se_guarda_como_pagada(
@@ -183,6 +232,107 @@ class TransaccionLifecycleTest(TestCase):
         self.assertEqual(crear_intento.call_args.kwargs["currency"], "pyg")
         emitir_factura.assert_called_once_with(transaccion)
 
+    @patch("apps.dashboard.views.sync_customer_payment_methods")
+    @patch("apps.stripe.services.stripe.PaymentIntent.create")
+    @patch("apps.transacciones.views.issue_invoice_for_paid_transaction")
+    def test_modal_efectua_transaccion_con_link_guardado(
+        self, emitir_factura, crear_intento, sincronizar_metodos
+    ):
+        link = MedioPago.objects.create(
+            cliente=self.cliente,
+            stripe_payment_method_id="pm_link_transaccion",
+            tipo="LINK",
+            alias="Stripe Link",
+            titular="Cliente Test",
+            marca="OTRA",
+            ultimos_cuatro="",
+        )
+        crear_intento.return_value = Mock(
+            id="pi_link_transaccion",
+            status="succeeded",
+            latest_charge=Mock(receipt_url="https://stripe.test/link-receipt"),
+        )
+
+        response_modal = self.client.post(
+            reverse("home"),
+            {"operation": "compra", "currency": "USD", "amount": "10"},
+        )
+
+        self.assertEqual(response_modal.status_code, 200)
+        self.assertContains(response_modal, "Stripe Link")
+        response_pago = self.client.post(
+            reverse("transacciones:crear"),
+            {
+                "operation": "compra",
+                "amount": "10",
+                "currency": "USD",
+                "quoted_rate": "7100",
+                "medio_pago": link.pk,
+                "accion": "efectuar",
+            },
+        )
+
+        self.assertEqual(response_pago.status_code, 302)
+        transaccion = Transaccion.objects.get()
+        transaccion.refresh_from_db()
+        self.assertEqual(transaccion.estado, Transaccion.ESTADO_PAGADA)
+        self.assertEqual(transaccion.medio_pago, link)
+        self.assertEqual(transaccion.stripe_payment_intent_id, "pi_link_transaccion")
+        self.assertEqual(
+            crear_intento.call_args.kwargs["payment_method"],
+            "pm_link_transaccion",
+        )
+        self.assertEqual(
+            crear_intento.call_args.kwargs["customer"],
+            "cus_transaccion_test",
+        )
+        self.assertTrue(crear_intento.call_args.kwargs["confirm"])
+        self.assertFalse(crear_intento.call_args.kwargs["off_session"])
+        self.assertEqual(
+            crear_intento.call_args.kwargs["automatic_payment_methods"],
+            {"enabled": True, "allow_redirects": "never"},
+        )
+        self.assertIn("pm_link_transaccion:", crear_intento.call_args.kwargs["idempotency_key"])
+        emitir_factura.assert_called_once_with(transaccion)
+
+    @patch("apps.transacciones.views.charge_transaction")
+    def test_error_de_stripe_link_muestra_motivo_real(self, cobrar):
+        import stripe
+        from django.contrib.messages import get_messages
+
+        link = MedioPago.objects.create(
+            cliente=self.cliente,
+            stripe_payment_method_id="pm_link_rechazado",
+            tipo="LINK",
+            alias="Stripe Link",
+            titular="Cliente Test",
+            marca="OTRA",
+            ultimos_cuatro="",
+        )
+        cobrar.side_effect = stripe.error.StripeError(
+            "Link no admite la moneda PYG en esta cuenta"
+        )
+
+        response = self.client.post(
+            reverse("transacciones:crear"),
+            {
+                "operation": "compra",
+                "amount": "10",
+                "currency": "USD",
+                "quoted_rate": "7100",
+                "medio_pago": link.pk,
+                "accion": "efectuar",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            any(
+                "Link no admite la moneda PYG" in str(message)
+                for message in get_messages(response.wsgi_request)
+            )
+        )
+
     def test_modal_guarda_como_pendiente_sin_medio_de_pago(self):
         self.client.post(
             reverse("home"),
@@ -207,6 +357,36 @@ class TransaccionLifecycleTest(TestCase):
         self.assertIsNone(transaccion.medio_pago)
         self.assertIsNone(transaccion.fecha_finalizacion)
         self.assertEqual(transaccion.cantidad_divisa, Decimal("12.50"))
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_conversor_sincroniza_y_muestra_cuenta_bancaria_de_stripe(
+        self, listar_metodos
+    ):
+        cuenta = Mock(id="pm_bank_dashboard")
+        cuenta.to_dict.return_value = {
+            "id": "pm_bank_dashboard",
+            "us_bank_account": {"bank_name": "Test Bank", "last4": "6789"},
+            "billing_details": {"name": "Cliente de flujo"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [cuenta]
+        listar_metodos.return_value = todos_los_metodos
+
+        response = self.client.post(
+            reverse("home"),
+            {"operation": "compra", "currency": "USD", "amount": "10"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cuenta bancaria")
+        self.assertContains(response, "6789")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                stripe_payment_method_id="pm_bank_dashboard",
+                tipo="BANCO",
+            ).exists()
+        )
 
     @patch("apps.stripe.services.stripe.PaymentIntent.create")
     def test_pago_rechazado_permanece_pendiente(self, crear_intento):
@@ -285,6 +465,34 @@ class TransaccionLifecycleTest(TestCase):
         self.assertEqual(
             list(response.context["transacciones_finalizadas"].values_list("pk", flat=True)),
             [pagada.pk],
+        )
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_historial_sincroniza_y_muestra_cuenta_bancaria_de_stripe(
+        self, listar_metodos
+    ):
+        self.crear_transaccion("HIST-BANCO-PENDIENTE")
+        cuenta = Mock(id="pm_bank_history")
+        cuenta.to_dict.return_value = {
+            "id": "pm_bank_history",
+            "us_bank_account": {"bank_name": "Test Bank", "last4": "9876"},
+            "billing_details": {"name": "Cliente de flujo"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [cuenta]
+        listar_metodos.return_value = todos_los_metodos
+
+        response = self.client.get(reverse("transacciones:historial"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cuenta bancaria")
+        self.assertContains(response, "9876")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                stripe_payment_method_id="pm_bank_history",
+                tipo="BANCO",
+            ).exists()
         )
 
     def test_historial_distinguishes_credit_note_download_options(self):

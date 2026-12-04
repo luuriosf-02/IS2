@@ -4,3 +4,5 @@ __pycache__/
 .env
 api_factura_segura.pdf
 deploy.sh
+docker-compose.prod.yml
+pgdata_prod

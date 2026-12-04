@@ -51,8 +51,8 @@
                         </td>
                         <td>
                             {% if transaccion.medio_pago %}
-                                {{ transaccion.medio_pago.get_marca_display }}<br>
-                                <small>•••• {{ transaccion.medio_pago.ultimos_cuatro }}</small>
+                                {% if transaccion.medio_pago.tipo == 'BANCO' %}Cuenta bancaria{% elif transaccion.medio_pago.tipo == 'LINK' %}Stripe Link{% else %}{{ transaccion.medio_pago.get_marca_display }}{% endif %}<br>
+                                {% if transaccion.medio_pago.ultimos_cuatro %}<small>•••• {{ transaccion.medio_pago.ultimos_cuatro }}</small>{% endif %}
                             {% else %}
                                 No introducido
                             {% endif %}
@@ -75,7 +75,7 @@
                                             <select class="form-control" id="medio-pago-{{ transaccion.pk }}" name="medio_pago" aria-label="Medio de pago para {{ transaccion.referencia }}" required>
                                                 <option value="">Medio de pago</option>
                                                 {% for medio in medios_pago %}
-                                                    <option value="{{ medio.pk }}">{{ medio.get_marca_display }} ···· {{ medio.ultimos_cuatro }}{% if medio.alias %} · {{ medio.alias }}{% endif %}</option>
+                                                    <option value="{{ medio.pk }}">{% if medio.tipo == 'BANCO' %}Cuenta bancaria{% elif medio.tipo == 'LINK' %}Stripe Link{% else %}{{ medio.get_marca_display }}{% endif %}{% if medio.ultimos_cuatro %} ···· {{ medio.ultimos_cuatro }}{% endif %}{% if medio.alias and medio.tipo != 'LINK' %} · {{ medio.alias }}{% endif %}</option>
                                                 {% endfor %}
                                             </select>
                                             <button type="submit" class="btn btn-primary btn-sm">Completar</button>

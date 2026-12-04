@@ -3,6 +3,7 @@ from decimal import Decimal
 import json
 import re
 import shlex
+from types import SimpleNamespace
 
 import requests
 from django.conf import settings
@@ -26,6 +27,10 @@ class FacturaSeguraAPIError(FacturaSeguraError):
         super().__init__(f"Factura Segura ({code}): {description}")
         self.code = code
         self.response = response
+
+
+BANK_PAYMENT_TYPES = {"BANCO", "TRANSFERENCIA", "TRANSFERENCIA_BANCARIA"}
+LINK_PAYMENT_TYPES = {"LINK"}
 
 
 def _required_setting(name):
@@ -135,15 +140,33 @@ def build_exchange_invoice(
         raise FacturaSeguraError("El cliente no tiene un email válido para recibir la factura.")
     identity = _recipient_identity(client)
     medio_pago = transaction.medio_pago
-    if medio_pago.marca not in {"VISA", "MASTERCARD", "AMEX", "OTRA"}:
-        raise FacturaSeguraError("La marca del medio de pago no se puede facturar.")
-    payment_type = {
-        "TARJETA": "3",
-        "CREDITO": "3",
-        "DEBITO": "4",
-    }.get(medio_pago.tipo)
-    if payment_type is None:
-        raise FacturaSeguraError("Factura Segura no admite este tipo de medio de pago.")
+    payment_details = {}
+    if medio_pago.tipo == "EFECTIVO":
+        payment_type = "1"
+        payment_description = "efectivo"
+    elif medio_pago.tipo in BANK_PAYMENT_TYPES:
+        payment_type = "5"
+        payment_description = "transferencia bancaria"
+    elif medio_pago.tipo in LINK_PAYMENT_TYPES:
+        payment_type = "16"
+        payment_description = "Stripe Link"
+    else:
+        if medio_pago.marca not in {"VISA", "MASTERCARD", "AMEX", "OTRA"}:
+            raise FacturaSeguraError("La marca del medio de pago no se puede facturar.")
+        payment_type = {
+            "TARJETA": "3",
+            "CREDITO": "3",
+            "DEBITO": "4",
+        }.get(medio_pago.tipo)
+        if payment_type is None:
+            raise FacturaSeguraError("Factura Segura no admite este tipo de medio de pago.")
+        payment_description = (
+            f"tarjeta {medio_pago.marca} terminada en {medio_pago.ultimos_cuatro}"
+        )
+        payment_details = {
+            "iForProPa": _required_setting("FS_I_FOR_PRO_PA"),
+            "iDenTarj": _required_setting(f"FS_I_DEN_TARJ_{medio_pago.marca}"),
+        }
 
     amount = Decimal(transaction.monto)
     quantity = Decimal(transaction.cantidad_divisa)
@@ -153,8 +176,7 @@ def build_exchange_invoice(
         f"Cambio de divisas: {transaction.tipo_operacion.upper()} de "
         f"{_decimal_text(quantity)} {transaction.divisa.codigo}; "
         f"tipo de cambio {_decimal_text(rate)} PYG por {transaction.divisa.codigo}; "
-        f"referencia {transaction.referencia}; pago con tarjeta "
-        f"{medio_pago.marca} terminada en {medio_pago.ultimos_cuatro}"
+        f"referencia {transaction.referencia}; pago por {payment_description}"
     )[:255]
 
     tipo_operacion_setting = (
@@ -220,10 +242,7 @@ def build_exchange_invoice(
                 "dMonTiPag": _decimal_text(amount),
                 "cMoneTiPag": "PYG",
                 "dTiCamTiPag": "1",
-                "iForProPa": _required_setting("FS_I_FOR_PRO_PA"),
-                "iDenTarj": _required_setting(
-                    f"FS_I_DEN_TARJ_{medio_pago.marca}"
-                ),
+                **payment_details,
             }
         ],
         "iCondCred": "1",
@@ -278,11 +297,46 @@ def calcular_y_generar_factura(transaction, invoice_number):
     return generar_de(calculated_de), calculated_de
 
 
+def build_cash_exchange_invoice(cambio, invoice_number):
+    """Build an invoice for a counter exchange, paid in cash."""
+    transaction = _cash_exchange_transaction(cambio)
+    return build_exchange_invoice(transaction, invoice_number)
+
+
+def _cash_exchange_transaction(cambio):
+    if cambio.anulado_en is not None:
+        raise FacturaSeguraError("No se puede facturar un cambio de caja anulado.")
+    if cambio.cliente is None:
+        raise FacturaSeguraError("El cambio de caja no tiene un cliente asociado.")
+
+    if cambio.moneda_recibida.codigo == "PYG":
+        amount = cambio.monto_recibido
+        quantity = cambio.monto_entregado
+        foreign_currency = cambio.moneda_entregada
+    else:
+        amount = cambio.monto_entregado
+        quantity = cambio.monto_recibido
+        foreign_currency = cambio.moneda_recibida
+
+    return SimpleNamespace(
+        estado="pagada",
+        medio_pago_id=1,
+        medio_pago=SimpleNamespace(tipo="EFECTIVO"),
+        cliente=cambio.cliente,
+        tipo_operacion=cambio.tipo_tasa,
+        divisa=foreign_currency,
+        cantidad_divisa=quantity,
+        monto=amount,
+        referencia=cambio.referencia or f"CAJA-{cambio.pk}",
+        pk=cambio.pk,
+    )
+
+
 DOCUMENT_NUMBER_RANGES = {
     #"factura": (285, 296),
     #"nota_credito": (97, 108),
-    "factura": (290, 296),
-    "nota_credito": (100, 108),
+    "factura": (292, 296),
+    "nota_credito": (103, 108),
 }
 
 
@@ -384,9 +438,10 @@ def _validate_emission_configuration(
             )
         if not motivo_nota.strip():
             raise FacturaSeguraError("La nota de crédito requiere un motivo.")
-    _required_setting("FS_I_FOR_PRO_PA")
     payment_method = transaction.medio_pago
-    _required_setting(f"FS_I_DEN_TARJ_{payment_method.marca}")
+    if payment_method.tipo not in BANK_PAYMENT_TYPES | LINK_PAYMENT_TYPES | {"EFECTIVO"}:
+        _required_setting("FS_I_FOR_PRO_PA")
+        _required_setting(f"FS_I_DEN_TARJ_{payment_method.marca}")
     if not _recipient_email(transaction.cliente):
         raise FacturaSeguraError(
             "El cliente no tiene un email válido para recibir la factura."
@@ -394,11 +449,12 @@ def _validate_emission_configuration(
 
 
 def emitir_documento(
-    transaccion,
+    transaccion=None,
     tipo_documento="factura",
     cdc_referenciado=None,
     motivo_nota="",
     stripe_refund_id="",
+    cambio_caja=None,
 ):
     """Issue one electronic document per transaction and document type."""
     from .models import FacturaElectronica
@@ -411,42 +467,86 @@ def emitir_documento(
         if not motivo_nota.strip():
             raise FacturaSeguraError("La nota de crédito requiere un motivo.")
 
+    if (transaccion is None) == (cambio_caja is None):
+        raise FacturaSeguraError("Indicá una transacción o un cambio de caja para facturar.")
+
     with db_transaction.atomic():
-        locked_transaction = (
-            Transaccion.objects.select_for_update(of=("self",))
-            .select_related("cliente", "cliente__creado_por", "medio_pago", "divisa")
-            .get(pk=transaccion.pk)
-        )
+        if cambio_caja is None:
+            locked_source = (
+                Transaccion.objects.select_for_update(of=("self",))
+                .select_related("cliente", "cliente__creado_por", "medio_pago", "divisa")
+                .get(pk=transaccion.pk)
+            )
+            invoice_relation = {"transaccion": locked_source}
+            invoice_lookup = invoice_relation
+            invoice_transaction = locked_source
+            build_document = lambda number: build_exchange_invoice(
+                locked_source,
+                number,
+                tipo_documento=tipo_documento,
+                cdc_referenciado=cdc_referenciado,
+                motivo_nota=motivo_nota,
+            )
+        else:
+            from apps.cajas.models import CambioCaja
+
+            locked_source = (
+                CambioCaja.objects.select_for_update(of=("self",))
+                .select_related(
+                    "cliente", "cliente__creado_por", "moneda_recibida", "moneda_entregada"
+                )
+                .get(pk=cambio_caja.pk)
+            )
+            invoice_relation = {"cambio_caja": locked_source}
+            invoice_lookup = invoice_relation
+            invoice_transaction = _cash_exchange_transaction(locked_source)
+            build_document = lambda number: build_cash_exchange_invoice(
+                locked_source,
+                number,
+            )
         _validate_emission_configuration(
-            locked_transaction,
+            invoice_transaction,
             tipo_documento,
             cdc_referenciado,
             motivo_nota,
         )
         factura = FacturaElectronica.objects.filter(
-            transaccion=locked_transaction,
+            **invoice_lookup,
             tipo_documento=tipo_documento,
         ).first()
         if factura is not None:
-            return factura
+            if factura.estado != FacturaElectronica.ESTADO_ERROR:
+                return factura
 
-        factura = FacturaElectronica.objects.create(
-            transaccion=locked_transaction,
-            tipo_documento=tipo_documento,
-            motivo=motivo_nota.strip()[:500],
-            stripe_refund_id=stripe_refund_id,
-            numero_documento=_reserve_document_number(tipo_documento),
-            estado=FacturaElectronica.ESTADO_EMITIENDO,
-        )
+            factura.numero_documento = _reserve_document_number(tipo_documento)
+            factura.estado = FacturaElectronica.ESTADO_EMITIENDO
+            factura.cdc = ""
+            factura.documento = {}
+            factura.respuesta = {}
+            factura.error = ""
+            factura.save(
+                update_fields=[
+                    "numero_documento",
+                    "estado",
+                    "cdc",
+                    "documento",
+                    "respuesta",
+                    "error",
+                    "fecha_actualizacion",
+                ]
+            )
+        else:
+            factura = FacturaElectronica.objects.create(
+                **invoice_relation,
+                tipo_documento=tipo_documento,
+                motivo=motivo_nota.strip()[:500],
+                stripe_refund_id=stripe_refund_id,
+                numero_documento=_reserve_document_number(tipo_documento),
+                estado=FacturaElectronica.ESTADO_EMITIENDO,
+            )
 
     try:
-        documento = build_exchange_invoice(
-            locked_transaction,
-            factura.numero_documento,
-            tipo_documento=tipo_documento,
-            cdc_referenciado=cdc_referenciado,
-            motivo_nota=motivo_nota,
-        )
+        documento = build_document(factura.numero_documento)
         factura.documento = documento
         factura.save(update_fields=["documento", "fecha_actualizacion"])
 
@@ -492,6 +592,10 @@ def emitir_documento(
 
 def emitir_factura(transaccion):
     return emitir_documento(transaccion, tipo_documento="factura")
+
+
+def emitir_factura_cambio(cambio_caja):
+    return emitir_documento(cambio_caja=cambio_caja, tipo_documento="factura")
 
 
 def emitir_nota_credito(

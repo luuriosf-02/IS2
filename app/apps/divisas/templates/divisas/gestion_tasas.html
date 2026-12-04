@@ -74,6 +74,10 @@
                             <label for="id_tasa_venta">Precio Venta</label>
                             {{ tasa_form.tasa_venta }}
                         </div>
+                        <div class="form-field">
+                            <label for="id_tasa_referencia">Tasa de Referencia <small>(opcional, para cálculo de ganancias)</small></label>
+                            {{ tasa_form.tasa_referencia }}
+                        </div>
                     </div>
 
                     <div class="inline-actions">
@@ -98,6 +102,7 @@
                         <th>Moneda</th>
                         <th>Compra</th>
                         <th>Venta</th>
+                        <th>Referencia</th>
                         <th>Última Actualización</th>
                         <th>Modificado Por</th>
                         <th>Acciones</th>
@@ -110,6 +115,7 @@
                             <td><strong>{{ t.moneda.codigo|default:t.moneda }}</strong></td>
                             <td class="price-positive">{{ t.tasa_compra|floatformat:"-2" }}</td>
                             <td class="price-negative">{{ t.tasa_venta|floatformat:"-2" }}</td>
+                            <td>{% if t.tasa_referencia %}{{ t.tasa_referencia|floatformat:"-2" }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
                             <td>{{ t.fecha_actualizacion|date:"H:i - d/m/Y" }}</td>
                             <td>{{ t.usuario_modificador|default:"Sistema" }}</td>
                             <td>
@@ -127,7 +133,7 @@
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="6" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
+                            <td colspan="7" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
                         </tr>
                     {% endif %}
                 </tbody>

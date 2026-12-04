@@ -20,10 +20,10 @@
             <article class="card payment-card">
                 <div class="payment-card-header">
                     <div>
-                        <h2 class="card-title">{{ medio.get_marca_display }}</h2>
+                        <h2 class="card-title">{% if medio.tipo == 'BANCO' %}Cuenta bancaria{% elif medio.tipo == 'LINK' %}Link{% else %}{{ medio.get_marca_display }}{% endif %}</h2>
 
                         <p class="text-body payment-type">
-                            Tarjeta
+                            {% if medio.tipo == 'BANCO' %}Transferencia bancaria{% elif medio.tipo == 'LINK' %}Billetera de Stripe{% else %}{{ medio.get_tipo_display }}{% endif %}
                         </p>
                     </div>
 
@@ -32,21 +32,14 @@
                     {% endif %}
                 </div>
 
-                <div class="payment-number">
-                    •••• •••• •••• {{ medio.ultimos_cuatro }}
-                </div>
+                {% if medio.tipo == 'LINK' %}<div class="payment-number">{{ medio.alias }}</div>{% elif medio.ultimos_cuatro %}<div class="payment-number">{% if medio.tipo == 'BANCO' %}{{ medio.alias }}{% else %}•••• •••• •••• {{ medio.ultimos_cuatro }}{% endif %}</div>{% endif %}
 
                 <div class="payment-data text-body">
-                    <strong>Marca</strong>
-                    <span>{{ medio.get_marca_display }}</span>
+                    <strong>{% if medio.tipo == 'BANCO' %}Banco{% elif medio.tipo == 'LINK' %}Método{% else %}Marca{% endif %}</strong>
+                    <span>{% if medio.tipo == 'BANCO' or medio.tipo == 'LINK' %}{{ medio.alias }}{% else %}{{ medio.get_marca_display }}{% endif %}</span>
                 </div>
 
-                <div class="payment-data text-body">
-                    <strong>Vencimiento</strong>
-                    <span>
-                        {{ medio.mes_vencimiento|stringformat:"02d" }}/{{ medio.anio_vencimiento }}
-                    </span>
-                </div>
+                {% if medio.tipo != 'BANCO' and medio.tipo != 'LINK' %}<div class="payment-data text-body"><strong>Vencimiento</strong><span>{{ medio.mes_vencimiento|stringformat:"02d" }}/{{ medio.anio_vencimiento }}</span></div>{% endif %}
 
                 <div class="payment-data text-body">
                     <strong>Estado</strong>
@@ -74,4 +67,5 @@
         </form>
     </section>
 {% endif %}
+
 {% endblock %}
