@@ -14,10 +14,12 @@ class FacturaElectronica(models.Model):
 
     ESTADO_EMITIENDO = "emitiendo"
     ESTADO_EMITIDA = "emitida"
+    ESTADO_PENDIENTE = "pendiente"
     ESTADO_ERROR = "error"
     ESTADOS = [
         (ESTADO_EMITIENDO, "Emitiendo"),
         (ESTADO_EMITIDA, "Emitida"),
+        (ESTADO_PENDIENTE, "Pendiente (no legal)"),
         (ESTADO_ERROR, "Error"),
     ]
 
@@ -45,7 +47,7 @@ class FacturaElectronica(models.Model):
     stripe_refund_id = models.CharField(max_length=255, blank=True)
     cdc = models.CharField(max_length=44, blank=True)
     estado = models.CharField(
-        max_length=10,
+        max_length=15,
         choices=ESTADOS,
         default=ESTADO_EMITIENDO,
     )

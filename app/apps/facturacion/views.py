@@ -269,3 +269,99 @@ def solicitar_nota_credito(request, transaccion_id):
         f"para {transaccion.referencia} (CDC {nota.cdc}).",
     )
     return redirect("transacciones:historial")
+
+@login_required
+def descargar_comprobante_cambio_no_legal(request, cambio_id):
+    from apps.cajas.models import CambioCaja
+
+    cliente = get_selected_client(request)
+    es_admin_caja = caja_services.puede_administrar(request.user)
+    es_cajero = caja_services.es_cajero(request.user)
+    puede_ver_caja = es_cajero or es_admin_caja
+    if (cliente is None or not cliente.activo) and not puede_ver_caja:
+        return HttpResponse(status=403)
+
+    acceso = Q(caja__cajero=request.user) if es_cajero else Q()
+    if es_admin_caja:
+        acceso |= Q(pk__isnull=False)
+    if cliente is not None and cliente.activo:
+        acceso |= Q(cliente=cliente)
+
+    cambio = get_object_or_404(
+        CambioCaja.objects.select_related(
+            "caja",
+            "caja__cajero",
+            "cliente",
+            "moneda_recibida",
+            "moneda_entregada",
+            "creado_por",
+        ).prefetch_related("documentos_electronicos"),
+        acceso,
+        pk=cambio_id,
+    )
+
+    factura = next(
+        (
+            doc
+            for doc in cambio.documentos_electronicos.all()
+            if doc.tipo_documento == FacturaElectronica.TIPO_FACTURA
+        ),
+        None,
+    )
+    codigo_comprobante = (
+        factura.numero_documento
+        if factura is not None and factura.numero_documento
+        else f"NL-C{cambio.pk:06d}"
+    )
+    estado_operacion = "Anulado" if cambio.anulado_en else "Vigente"
+    nombre_cliente = (
+        cambio.cliente.nombre_razon_social
+        if cambio.cliente and getattr(cambio.cliente, "nombre_razon_social", None)
+        else "Sin cliente"
+    )
+    cajero_nombre = (
+        cambio.caja.cajero.get_username()
+        if cambio.caja and cambio.caja.cajero
+        else "No asignado"
+    )
+
+    if cambio.tipo_tasa == "cruce":
+        detalle_tasa = (
+            f"Cruce: Compra {cambio.moneda_recibida.codigo} a {cambio.tasa} "
+            f"| Venta {cambio.moneda_entregada.codigo} a {cambio.tasa_venta_cruzada}"
+        )
+    else:
+        detalle_tasa = f"{cambio.tasa} ({cambio.get_tipo_tasa_display()})"
+
+    lineas = [
+        "============================================================",
+        "COMPROBANTE NO LEGAL - SIN VALIDEZ FISCAL",
+        "============================================================",
+        f"Comprobante interno : {codigo_comprobante}",
+        f"Cambio de efectivo  : #{cambio.pk}",
+        f"Estado del cambio   : {estado_operacion}",
+        f"Fecha               : {cambio.fecha.strftime('%d/%m/%Y %H:%M') if cambio.fecha else ''}",
+        f"Caja                : #{cambio.caja_id} (Cajero: {cajero_nombre})",
+        f"Cliente             : {nombre_cliente}",
+        f"Recibido            : {cambio.monto_recibido} {cambio.moneda_recibida.codigo}",
+        f"Entregado           : {cambio.monto_entregado} {cambio.moneda_entregada.codigo}",
+        f"Tasa                : {detalle_tasa}",
+    ]
+    if cambio.referencia:
+        lineas.append(f"Referencia          : {cambio.referencia}")
+    if cambio.anulado_en and cambio.motivo_anulacion:
+        lineas.append(f"Motivo anulación    : {cambio.motivo_anulacion}")
+    lineas.extend([
+        "------------------------------------------------------------",
+        "AVISO: Documento interno de respaldo operativo. No constituye",
+        "factura electrónica ni comprobante fiscal válido ante SIFEN.",
+        "============================================================",
+    ])
+
+    cuerpo = "\n".join(lineas) + "\n"
+    response = HttpResponse(cuerpo.encode("utf-8"), content_type="text/plain; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="comprobante-no-legal-cambio-{cambio.pk}.txt"'
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    return response

@@ -16,4 +16,14 @@ urlpatterns = [
         views.descargar_documento,
         name="descargar",
     ),
+    path(
+        "comprobantes/cambio/<int:cambio_id>/no-legal/",
+        views.descargar_comprobante_cambio_no_legal,
+        name="descargar_comprobante_cambio_no_legal",
+    ),
+    path(
+        "comprobantes/cambio/<int:cambio_id>/no-legal/",
+        views.descargar_comprobante_cambio_no_legal,
+        name="descargar_comprobante_cambio_no_legal",
+    ),
 ]

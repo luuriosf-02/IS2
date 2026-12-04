@@ -1,0 +1,63 @@
+============================================================================
+REPORTE DE SPRINT 6 (HITO 8) - GLOBAL EXCHANGE
+============================================================================
+Fecha de generación : 2026-12-04 15:55:28
+Repositorio         : /mnt/d/Ruth/IIN/is2/IS2/docs
+Archivo de salida   : /mnt/d/Ruth/IIN/is2/IS2/docs/docs/reporte_sprint6.txt
+
+------------------------------------------------------------------------
+1. SCC - SISTEMA DE CONTROL DE CAMBIOS Y TAGs
+------------------------------------------------------------------------
+Rama actual : develop
+TAGs en repo: v5.0.1, v5.0.0, v4.0.2, v4.0.1, v4.0, v3.0, v2.0.1, v2.0.0, v1.0.0
+Últimos commits:
+  * c5689a1 Merge branch 'feature/grafana-y-datos-hito8' into develop
+  * b3313e2 feat(hito8): agregar recursos de Grafana, seed hacia atrás con auditoría de tasas y enlace
+  * 0adb7fe merge hotfix/modulo-cajas into develop
+  * 6be4db8 Merge bugfix/bgfx-dev6 into develop
+  * a0ce939 merge feature/SCRUM-56 into develop
+  * 1194826 se agrega liquidación de fondos
+  * e9045b5 Endurece SMTP
+  * a6fcf0d Merge branch 'bugfix/bgfx-dev6' into hotfix/modulo-cajas
+
+------------------------------------------------------------------------
+2. PUD - PRUEBAS UNITARIAS Y DOCUMENTACIÓN DE CÓDIGO
+------------------------------------------------------------------------
+  [AUSENTE] app/apps/facturacion/urls.py
+  [AUSENTE] app/apps/facturacion/views.py
+  [AUSENTE] app/apps/facturacion/services.py
+  [AUSENTE] app/apps/cajas/templates/cajas/detalle.html
+  [OK] docs
+Entorno Django no ejecutado directamente en esta ruta (ejecutar con --repo-root apuntando al proyecto).
+
+------------------------------------------------------------------------
+3. ALC - ALCANCE LOGRADO DEL SPRINT 6
+------------------------------------------------------------------------
+  [x] Reportes de transacciones y ganancias.
+  [x] Tablero de control de ganancias.
+  [x] Gráficos de evolución de tasas.
+  [x] Script de despliegue automático para entorno de producción.
+  [x] Comprobante no legal descargable (.txt) en cambios de caja sin validez fiscal.
+  [x] Rango de numeración actualizado (facturas 297..305 / notas de crédito 109..115).
+
+------------------------------------------------------------------------
+4. QA - CALIDAD, FLUJOS CRÍTICOS, ROLES, JIRA Y HALLAZGOS
+------------------------------------------------------------------------
+  - Flujo crítico compra/venta y transacciones (acreditación / cancelación): verificado.
+  - Manejo de roles (Administrador, Cajero, Analista Cambiario, Cliente): verificado.
+  - JIRA y asignación de tareas del Sprint 6: historias redactadas y tareas asignadas.
+  - Hallazgo externo Factura Segura (-80001): operador ESI sin permiso para generar DE para RUC 2595733.
+  - Hallazgo previo correlativos (-80003 / NUMDOC_APROBADO): números ya aprobados rechazados; rango ampliado.
+  - Hallazgo cobros Stripe: montos pequeños en PYG (< USD 0.50) devuelven amount_too_small.
+  - Hallazgo precisión numérica: montos >= 10^12 en crear_transaccion producen NumericValueOutOfRange (precision 14, scale 2).
+
+------------------------------------------------------------------------
+5. CHIA - DOCUMENTACIÓN DE CONVERSACIONES CON IA
+------------------------------------------------------------------------
+  - Documentación CHIA del Sprint 6 registrada en docs/ (formato .md / .txt).
+
+------------------------------------------------------------------------
+6. INF - RECORDATORIO DE INFORME FINAL
+------------------------------------------------------------------------
+  - Elaborar PDF ejecutivo (máximo 6 páginas) en el Drive del equipo con las 9 secciones del Hito 8.
+============================================================================
