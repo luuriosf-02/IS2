@@ -10,7 +10,9 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.db.models import Q
 
+from apps.cajas import services as caja_services
 from apps.stripe.services import refund_transaction
 from apps.transacciones.models import Transaccion
 from apps.users.client_selection import get_selected_client
@@ -29,13 +31,20 @@ def _volver_al_historial_con_aviso(request, factura, motivo):
         "cancelada": "SIFEN indica que fue cancelada o inutilizada y no se puede descargar.",
         "error": "no se pudo verificar o descargar desde Factura Segura; intenta nuevamente.",
     }
+    referencia = (
+        factura.transaccion.referencia
+        if factura.transaccion_id
+        else f"Cambio de caja #{factura.cambio_caja_id}"
+    )
     messages.warning(
         request,
-        f"Transacción {factura.transaccion.referencia}: "
+        f"{referencia}: "
         f"{textos[motivo]}",
         extra_tags="invoice-availability",
     )
-    return redirect("transacciones:historial")
+    if factura.transaccion_id:
+        return redirect("transacciones:historial")
+    return redirect("cajas:detalle", pk=factura.cambio_caja.caja_id)
 
 
 def _imprimir_respuesta_rechazo(error):
@@ -74,13 +83,24 @@ def descargar_documento(request, factura_id, formato):
         return HttpResponse(status=404)
 
     cliente = get_selected_client(request)
-    if cliente is None or not cliente.activo:
+    es_admin_caja = caja_services.puede_administrar(request.user)
+    es_cajero = caja_services.es_cajero(request.user)
+    puede_ver_caja = es_cajero or es_admin_caja
+    if (cliente is None or not cliente.activo) and not puede_ver_caja:
         return HttpResponse(status=403)
 
+    acceso = Q(cambio_caja__caja__cajero=request.user) if es_cajero else Q()
+    if es_admin_caja:
+        acceso |= Q(cambio_caja__isnull=False)
+    if cliente is not None and cliente.activo:
+        acceso |= Q(transaccion__cliente=cliente)
+
+    facturas_accesibles = FacturaElectronica.objects.select_related(
+        "transaccion", "cambio_caja"
+    ).filter(acceso)
     factura = get_object_or_404(
-        FacturaElectronica.objects.select_related("transaccion"),
+        facturas_accesibles,
         pk=factura_id,
-        transaccion__cliente=cliente,
         estado=FacturaElectronica.ESTADO_EMITIDA,
     )
     if not factura.cdc:

@@ -4,6 +4,7 @@
 <p>Ingresá el efectivo que entrega el cliente. El sistema calcula cuánto debés entregarle usando la tasa vigente. Disponible entre PYG y una divisa extranjera.</p>
 {% if cotizacion %}
 <h2>Confirmar operación</h2>
+<p>Cliente: <strong>{{ cotizacion.cliente.nombre_razon_social }}</strong></p>
 <p>Entran a caja: <strong>{{ cotizacion.monto }} {{ cotizacion.recibida.codigo }}</strong></p>
 <p>Salen de caja: <strong>{{ cotizacion.resultado }} {{ cotizacion.entregada.codigo }}</strong></p>
 <p>Tasa de {{ cotizacion.tipo }}: {{ cotizacion.tasa }} PYG por unidad de divisa. Redondeo a dos decimales.</p>

@@ -21,6 +21,8 @@ from apps.stripe.services import (
     PaymentNotSucceeded,
     charge_transaction,
     issue_invoice_for_paid_transaction,
+    stripe_payment_error_details,
+    sync_customer_payment_methods,
 )
 from apps.users.client_selection import get_selected_client
 
@@ -43,6 +45,34 @@ def _notificar_factura(request, transaccion):
             "El pago se confirmó, pero la factura electrónica no pudo emitirse. "
             "Contacta con soporte para revisar el registro de facturación.",
         )
+
+
+def _mensaje_error_pago(exc, medio_pago):
+    metodo = medio_pago.get_tipo_display()
+    if isinstance(exc, stripe.error.StripeError):
+        payment_details = stripe_payment_error_details(exc)
+        detalle = (
+            payment_details.get("payment_error_message")
+            or getattr(exc, "user_message", None)
+            or str(exc)
+        )
+        codigo = (
+            payment_details.get("payment_decline_code")
+            or payment_details.get("payment_error_code")
+            or getattr(exc, "decline_code", None)
+            or getattr(exc, "code", None)
+        )
+        request_id = getattr(exc, "request_id", None)
+        referencias = []
+        if codigo:
+            referencias.append(f"código {codigo}")
+        if request_id:
+            referencias.append(f"referencia {request_id}")
+        sufijo = f" ({'; '.join(referencias)})" if referencias else ""
+        return f"Stripe rechazó el pago con {metodo}: {detalle}{sufijo}"
+    if isinstance(exc, PaymentNotSucceeded):
+        return f"Stripe no confirmó el pago con {metodo} (estado: {exc.status})."
+    return f"No se pudo procesar el pago con {metodo}. Verifica la configuración de Stripe."
 
 
 @login_required
@@ -83,6 +113,7 @@ def crear_transaccion(request):
             cliente=cliente,
             activo=True,
             stripe_payment_method_id__isnull=False,
+            tipo__in=("TARJETA", "CREDITO", "DEBITO", "BANCO", "LINK"),
         ).first()
         if medio_pago is None:
             messages.error(request, "Selecciona un medio de pago activo para continuar.")
@@ -108,8 +139,21 @@ def crear_transaccion(request):
             PaymentNotSucceeded,
             ClienteStripeCustomer.DoesNotExist,
         ) as exc:
-            logger.warning("No se pudo cobrar la transacción %s: %s", transaccion.pk, exc)
-            messages.error(request, "Stripe no pudo procesar el pago. Verifica la tarjeta e inténtalo de nuevo.")
+            logger.warning(
+                "No se pudo cobrar transacción %s con %s "
+                "(stripe_code=%s, decline_code=%s, pi=%s, pi_error=%s, "
+                "pi_decline=%s, request_id=%s): %s",
+                transaccion.pk,
+                medio_pago.tipo,
+                getattr(exc, "code", None),
+                getattr(exc, "decline_code", None),
+                stripe_payment_error_details(exc).get("payment_intent_id"),
+                stripe_payment_error_details(exc).get("payment_error_code"),
+                stripe_payment_error_details(exc).get("payment_decline_code"),
+                getattr(exc, "request_id", None),
+                exc,
+            )
+            messages.error(request, _mensaje_error_pago(exc, medio_pago))
             return redirect(destino)
 
         actualizadas = Transaccion.objects.filter(
@@ -143,6 +187,7 @@ def crear_transaccion(request):
             cliente=cliente,
             activo=True,
             stripe_payment_method_id__isnull=False,
+            tipo__in=("TARJETA", "CREDITO", "DEBITO", "BANCO", "LINK"),
         ).first()
         if medio_pago is None:
             messages.error(request, "Selecciona un medio de pago activo para efectuar la operación.")
@@ -202,8 +247,21 @@ def crear_transaccion(request):
             PaymentNotSucceeded,
             ClienteStripeCustomer.DoesNotExist,
         ) as exc:
-            logger.warning("No se pudo cobrar la transacción %s: %s", transaccion.pk, exc)
-            messages.error(request, "Stripe no pudo procesar el pago. Verifica la tarjeta e inténtalo de nuevo.")
+            logger.warning(
+                "No se pudo cobrar transacción %s con %s "
+                "(stripe_code=%s, decline_code=%s, pi=%s, pi_error=%s, "
+                "pi_decline=%s, request_id=%s): %s",
+                transaccion.pk,
+                medio_pago.tipo,
+                getattr(exc, "code", None),
+                getattr(exc, "decline_code", None),
+                stripe_payment_error_details(exc).get("payment_intent_id"),
+                stripe_payment_error_details(exc).get("payment_error_code"),
+                stripe_payment_error_details(exc).get("payment_decline_code"),
+                getattr(exc, "request_id", None),
+                exc,
+            )
+            messages.error(request, _mensaje_error_pago(exc, medio_pago))
             return redirect(destino)
 
         transaccion.medio_pago = medio_pago
@@ -231,6 +289,15 @@ def historial_transacciones(request):
     if cliente is None or not cliente.activo:
         messages.error(request, "Necesitas un cliente activo para consultar el historial.")
         return redirect("home")
+
+    try:
+        sync_customer_payment_methods(cliente)
+    except stripe.error.StripeError:
+        logger.warning(
+            "No se pudieron sincronizar medios de pago para el cliente %s",
+            cliente.pk,
+            exc_info=True,
+        )
 
     transacciones = (
         Transaccion.objects

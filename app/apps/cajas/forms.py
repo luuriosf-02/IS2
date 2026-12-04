@@ -2,6 +2,7 @@ import uuid
 from decimal import Decimal
 from django import forms
 from apps.divisas.models import Moneda
+from apps.clientes.models import Cliente
 from .models import MovimientoCaja
 
 
@@ -54,6 +55,7 @@ class AperturaForm(ConteoForm):
 
 
 class CambioForm(forms.Form):
+    cliente = forms.ModelChoiceField(queryset=Cliente.objects.none(), label='Cliente')
     moneda_recibida = forms.ModelChoiceField(queryset=Moneda.objects.none(), label='Moneda que entrega el cliente')
     moneda_entregada = forms.ModelChoiceField(queryset=Moneda.objects.none(), label='Moneda que recibe el cliente')
     monto = forms.DecimalField(label='Monto que entrega el cliente', min_value=Decimal('0.01'), max_digits=18, decimal_places=2)
@@ -62,6 +64,7 @@ class CambioForm(forms.Form):
 
     def __init__(self, *args, caja, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['cliente'].queryset = Cliente.objects.filter(activo=True).order_by('nombre_razon_social')
         monedas = Moneda.objects.filter(activa=True, pk__in=caja.saldos.values('moneda_id')).order_by('codigo')
         self.fields['moneda_recibida'].queryset = monedas
         self.fields['moneda_entregada'].queryset = monedas

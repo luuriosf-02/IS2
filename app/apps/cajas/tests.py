@@ -1,11 +1,13 @@
 import uuid
 from decimal import Decimal
+from unittest.mock import Mock, patch
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
 from apps.divisas.models import Moneda, TasaCambio
+from apps.clientes.models import Cliente
 from .models import Caja, SaldoCaja, MovimientoCaja, CambioCaja
 from . import services
 
@@ -22,6 +24,10 @@ class CajasActualizadasTest(TestCase):
         self.pyg, _ = Moneda.objects.update_or_create(codigo='PYG', defaults={'nombre':'Guaraní','simbolo':'G','activa':True})
         self.usd, _ = Moneda.objects.update_or_create(codigo='USD', defaults={'nombre':'Dólar','simbolo':'$','activa':True})
         self.tasa = TasaCambio.objects.create(moneda=self.usd, tasa_compra=7800, tasa_venta=8000)
+        self.cliente = Cliente.objects.create(
+            nombre_razon_social='Cliente caja', documento='123456789',
+            email='cliente-caja@example.test', es_contribuyente=False, activo=True,
+        )
         self.montos = {m.pk: Decimal('0') for m in Moneda.objects.filter(activa=True)}
         self.montos.update({self.pyg.pk: Decimal('1000000'), self.usd.pk: Decimal('500')})
         self.caja = services.abrir_caja(self.admin, self.cajero, self.montos)
@@ -80,6 +86,29 @@ class CajasActualizadasTest(TestCase):
         b = services.confirmar_cambio(self.cajero, self.caja.pk, token)
         self.assertEqual(a.pk, b.pk)
         self.assertEqual(MovimientoCaja.objects.count(), 2)
+
+    def test_confirmacion_de_cambio_emite_factura(self):
+        self.client.force_login(self.cajero)
+        url = reverse('cajas:cambio', args=[self.caja.pk])
+        response = self.client.post(url, {
+            'cliente': self.cliente.pk,
+            'moneda_recibida': self.pyg.pk,
+            'moneda_entregada': self.usd.pk,
+            'monto': '800000',
+            'clave': str(uuid.uuid4()),
+            'referencia': 'OP-INVOICE',
+            'accion': 'calcular',
+        })
+        self.assertEqual(response.status_code, 200)
+        token = response.context['confirmacion'].initial['cotizacion']
+        factura = Mock(estado='emitida', numero_documento='0000292', cdc='1' * 44)
+        factura.get_estado_display.return_value = 'Emitida'
+        with patch('apps.cajas.views.facturacion_services.emitir_factura_cambio', return_value=factura) as emitir:
+            response = self.client.post(url, {'accion': 'confirmar', 'cotizacion': token})
+
+        self.assertEqual(response.status_code, 302)
+        emitir.assert_called_once()
+        self.assertEqual(CambioCaja.objects.get().cliente, self.cliente)
 
     def test_tasa_cambia_exige_recalcular(self):
         token = self.token()
@@ -140,12 +169,17 @@ class CajasActualizadasTest(TestCase):
         self.assertNotContains(self.client.get(reverse('cajas:lista')), 'Asignar caja y fondos')
         self.assertContains(self.client.get(reverse('cajas:detalle', args=[self.caja.pk])), 'Realizar cambio')
         url = reverse('cajas:cambio', args=[self.caja.pk])
-        response = self.client.post(url, {'moneda_recibida':self.pyg.pk, 'moneda_entregada':self.usd.pk,
+        response = self.client.post(url, {'cliente':self.cliente.pk, 'moneda_recibida':self.pyg.pk, 'moneda_entregada':self.usd.pk,
             'monto':'800000','clave':str(uuid.uuid4()),'referencia':'OP-1','accion':'calcular'})
         self.assertContains(response, 'Confirmar operación')
         token = response.context['confirmacion'].initial['cotizacion']
-        self.assertEqual(self.client.post(url, {'accion':'confirmar','cotizacion':token}).status_code, 302)
+        factura = Mock(estado='emitida', numero_documento='0000292', cdc='1' * 44)
+        factura.get_estado_display.return_value = 'Emitida'
+        with patch('apps.cajas.views.facturacion_services.emitir_factura_cambio', return_value=factura) as emitir:
+            self.assertEqual(self.client.post(url, {'accion':'confirmar','cotizacion':token}).status_code, 302)
+        emitir.assert_called_once()
         self.assertEqual(CambioCaja.objects.count(), 1)
+        self.assertEqual(CambioCaja.objects.get().cliente, self.cliente)
 
     def test_movimiento_manual_y_cierre_con_diferencia(self):
         services.registrar_movimiento(self.cajero, self.caja.pk, self.usd.pk, 'ingreso', '10', 'Reposición', uuid.uuid4())

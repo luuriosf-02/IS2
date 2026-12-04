@@ -48,7 +48,7 @@
                         <select class="form-control" id="medio-pago" name="medio_pago" required>
                             <option value="">Selecciona un medio de pago</option>
                             {% for medio in medios_pago %}
-                                <option value="{{ medio.pk }}">{{ medio.get_marca_display }} terminada en {{ medio.ultimos_cuatro }}{% if medio.alias %} · {{ medio.alias }}{% endif %}</option>
+                                <option value="{{ medio.pk }}">{% if medio.tipo == 'BANCO' %}Cuenta bancaria{% elif medio.tipo == 'LINK' %}Stripe Link{% else %}{{ medio.get_marca_display }}{% endif %}{% if medio.ultimos_cuatro %} terminada en {{ medio.ultimos_cuatro }}{% endif %}{% if medio.alias and medio.tipo != 'LINK' %} · {{ medio.alias }}{% endif %}</option>
                             {% endfor %}
                         </select>
                     </div>

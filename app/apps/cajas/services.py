@@ -5,6 +5,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 from apps.divisas.models import Moneda
+from apps.clientes.models import Cliente
 from .models import Caja, SaldoCaja, MovimientoCaja, CambioCaja, ConteoInicial, DetalleConteoInicial
 
 MAXIMO = Decimal('9999999999999999.99')
@@ -187,17 +188,20 @@ def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
     }
 
 
-def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, referencia=''):
+def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, referencia='', cliente_id=None):
     autorizar(user)
     caja = Caja.objects.filter(pk=caja_id, cajero=user, cierre__isnull=True).first()
     if caja is None or not caja.habilitada:
         raise ValidationError('Necesitás tu caja aceptada y abierta para realizar el cambio.')
     c = cotizar_cambio(recibida_id, entregada_id, monto)
+    if cliente_id is not None and not Cliente.objects.filter(pk=cliente_id, activo=True).exists():
+        raise ValidationError('Seleccioná un cliente activo para facturar el cambio.')
     payload = {
         'usuario': user.pk, 'caja': caja_id, 'recibida': recibida_id,
         'entregada': entregada_id, 'monto': str(c['monto']),
         'resultado': str(c['resultado']), 'tasa': str(c['tasa']),
         'tipo': c['tipo'], 'clave': str(clave), 'referencia': referencia.strip(),
+        'cliente': cliente_id,
     }
     return c, signing.dumps(payload, salt=SALT_CAMBIO)
 
@@ -215,9 +219,9 @@ def confirmar_cambio(user, caja_id, token):
     if anterior:
         if (anterior.caja_id, anterior.moneda_recibida_id, anterior.moneda_entregada_id,
             anterior.monto_recibido, anterior.monto_entregado, anterior.tasa,
-            anterior.tipo_tasa, anterior.referencia) != (
+            anterior.tipo_tasa, anterior.referencia, anterior.cliente_id) != (
             caja_id, d['recibida'], d['entregada'], Decimal(d['monto']),
-            Decimal(d['resultado']), Decimal(d['tasa']), d['tipo'], d['referencia']):
+            Decimal(d['resultado']), Decimal(d['tasa']), d['tipo'], d['referencia'], d.get('cliente')):
             raise ValidationError('La solicitud ya se utilizó para otro cambio.')
         return anterior
     c = cotizar_cambio(d['recibida'], d['entregada'], d['monto'])
@@ -227,6 +231,12 @@ def confirmar_cambio(user, caja_id, token):
         caja=caja, moneda_id__in=[d['recibida'], d['entregada']]).order_by('moneda_id')}
     if len(saldos) != 2:
         raise ValidationError('Ambas monedas deben estar incluidas en la apertura de caja.')
+    cliente_id = d.get('cliente')
+    cliente = None
+    if cliente_id is not None:
+        cliente = Cliente.objects.filter(pk=cliente_id, activo=True).first()
+        if cliente is None:
+            raise ValidationError('El cliente seleccionado ya no está activo. Volvé a calcular el cambio.')
     entrada, salida = saldos[d['recibida']], saldos[d['entregada']]
     if salida.actual < c['resultado']:
         raise ValidationError('No hay suficiente efectivo en la moneda que debés entregar.')
@@ -235,8 +245,9 @@ def confirmar_cambio(user, caja_id, token):
     entrada.save(update_fields=['actual'])
     salida.save(update_fields=['actual'])
     cambio = CambioCaja.objects.create(
-        caja=caja, moneda_recibida=c['recibida'], moneda_entregada=c['entregada'],
+        caja=caja, cliente=cliente, moneda_recibida=c['recibida'], moneda_entregada=c['entregada'],
         monto_recibido=c['monto'], monto_entregado=c['resultado'], tasa=c['tasa'],
+        tasa_referencia=c.get('tasa_referencia'),
         tipo_tasa=c['tipo'], clave=d['clave'], referencia=d['referencia'], creado_por=user)
     for moneda, tipo, monto in [(c['recibida'], 'ingreso', c['monto']), (c['entregada'], 'egreso', c['resultado'])]:
         MovimientoCaja.objects.create(caja=caja, cambio=cambio, moneda=moneda, tipo=tipo,
