@@ -36,6 +36,34 @@ class Caja(models.Model):
         return f'Caja {self.pk} - {self.cajero}'
 
 
+class LiquidacionCaja(models.Model):
+    caja = models.OneToOneField(Caja, on_delete=models.PROTECT, related_name='liquidacion')
+    destino = models.CharField(max_length=150)
+    entregado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    entregado_en = models.DateTimeField(auto_now_add=True)
+    recibido_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    recibido_en = models.DateTimeField(null=True, blank=True)
+    observacion_recepcion = models.TextField(blank=True)
+
+
+class DetalleLiquidacionCaja(models.Model):
+    liquidacion = models.ForeignKey(LiquidacionCaja, on_delete=models.PROTECT, related_name='detalles')
+    moneda = models.ForeignKey('divisas.Moneda', on_delete=models.PROTECT)
+    entregado = models.DecimalField(max_digits=18, decimal_places=2)
+    recibido = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        ordering = ['moneda__codigo']
+        constraints = [
+            models.UniqueConstraint(fields=['liquidacion', 'moneda'], name='liquidacion_moneda_unica'),
+            models.CheckConstraint(check=Q(entregado__gte=0, recibido__gte=0) | Q(entregado__gte=0, recibido__isnull=True), name='liquidacion_montos_no_negativos'),
+        ]
+
+    @property
+    def diferencia(self):
+        return None if self.recibido is None else self.recibido - self.entregado
+
+
 class SaldoCaja(models.Model):
     caja = models.ForeignKey(Caja, on_delete=models.PROTECT, related_name='saldos')
     moneda = models.ForeignKey('divisas.Moneda', on_delete=models.PROTECT)

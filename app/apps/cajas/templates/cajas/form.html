@@ -2,5 +2,9 @@
 {% block caja_content %}
 <h1>{{ titulo }}</h1>
 <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">{{ boton }}</button></form>
+{% if caja %}
+<p><a href="{% url 'cajas:detalle' caja.pk %}">Volver al detalle de la caja</a></p>
+{% else %}
 <p><a href="{% url 'cajas:lista' %}">Volver a mis cajas</a></p>
+{% endif %}
 {% endblock %}

@@ -2,13 +2,14 @@ from functools import wraps
 import logging
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 from . import services
 from .models import Caja, MovimientoCaja
 from .forms import ConteoForm, MovimientoForm, AnulacionForm, AperturaForm, CambioForm, ConfirmarCambioForm
+from .forms import EntregaForm, RecepcionForm
 from apps.facturacion import services as facturacion_services
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,53 @@ def cierre(request, pk):
             messages.success(request, 'Caja cerrada. Consultá el resultado del arqueo.')
             return redirect('cajas:detalle', pk=pk)
     return render(request, 'cajas/form.html', {'form': form, 'titulo': 'Cerrar caja: ingresá el efectivo contado por moneda', 'boton': 'Confirmar cierre'})
+
+
+@cajero_required
+@require_http_methods(['GET', 'POST'])
+def entrega(request, pk):
+    services.autorizar(request.user)
+    caja = get_object_or_404(Caja, pk=pk, cajero=request.user)
+    if not caja.cierre or hasattr(caja, 'liquidacion'):
+        return redirect('cajas:detalle', pk=pk)
+    form = EntregaForm(request.POST if request.method == 'POST' else None, caja=caja)
+    if form.is_valid():
+        try:
+            services.registrar_entrega(request.user, pk, form.cleaned_data['destino'], form.montos())
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            messages.success(request, 'Entrega registrada. Queda pendiente la confirmación de recepción.')
+            return redirect('cajas:detalle', pk=pk)
+    return render(request, 'cajas/form.html', {
+        'form': form, 'titulo': 'Registrar entrega de fondos', 'boton': 'Registrar entrega', 'caja': caja,
+    })
+
+
+@cajero_required
+@require_http_methods(['GET', 'POST'])
+def recepcion(request, pk):
+    if not services.puede_administrar(request.user):
+        raise PermissionDenied('Solo un administrador puede confirmar la recepción.')
+    caja = get_object_or_404(Caja, pk=pk)
+    liquidacion = getattr(caja, 'liquidacion', None)
+    if liquidacion is None or liquidacion.recibido_en:
+        return redirect('cajas:detalle', pk=pk)
+    if liquidacion.entregado_por_id == request.user.pk:
+        raise PermissionDenied('Otra persona debe confirmar la recepción.')
+    form = RecepcionForm(request.POST if request.method == 'POST' else None, liquidacion=liquidacion)
+    if form.is_valid():
+        try:
+            services.confirmar_recepcion(request.user, pk, form.montos(), form.cleaned_data['observacion'])
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            messages.success(request, 'Recepción de fondos confirmada.')
+            return redirect('cajas:detalle', pk=pk)
+    return render(request, 'cajas/form.html', {
+        'form': form, 'titulo': f'Confirmar recepción de fondos en {liquidacion.destino}',
+        'boton': 'Confirmar recepción', 'caja': caja,
+    })
 
 
 @cajero_required

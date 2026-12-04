@@ -1,3 +1,4 @@
+import time
 import uuid
 from decimal import Decimal
 from unittest.mock import Mock, patch
@@ -43,6 +44,43 @@ class CajasActualizadasTest(TestCase):
     def test_apertura_asignada_por_administrador(self):
         self.assertEqual(self.caja.abierta_por, self.admin)
         self.assertEqual(self.caja.cajero, self.cajero)
+
+    def test_liquidacion_de_caja_por_moneda(self):
+        def iniciar_sesion(user):
+            self.client.force_login(user)
+            session = self.client.session
+            session['oidc_id_token_expiration'] = time.time() + 3600
+            session.save()
+
+        entrega_url = reverse('cajas:entrega', args=[self.caja.pk])
+        recepcion_url = reverse('cajas:recepcion', args=[self.caja.pk])
+        detalle_url = reverse('cajas:detalle', args=[self.caja.pk])
+        contado = {**self.montos, self.usd.pk: Decimal('490')}
+        services.cerrar_caja(self.cajero, self.caja.pk, contado, 'Faltante al cierre')
+        entrega = {f'moneda_{pk}': str(monto) for pk, monto in contado.items()}
+
+        iniciar_sesion(self.otro)
+        self.assertEqual(self.client.post(entrega_url, {**entrega, 'destino': 'Tesorería'}).status_code, 404)
+        iniciar_sesion(self.cajero)
+        self.assertContains(self.client.get(detalle_url), 'Registrar entrega')
+        self.assertRedirects(self.client.post(entrega_url, {**entrega, 'destino': 'Tesorería'}), detalle_url)
+        self.assertContains(self.client.get(detalle_url), 'Pendiente de recepción')
+        self.assertEqual(self.client.post(recepcion_url, entrega).status_code, 403)
+
+        iniciar_sesion(self.admin)
+        self.assertContains(self.client.get(detalle_url), 'Confirmar recepción')
+        recepcion = {**entrega, f'moneda_{self.usd.pk}': '485'}
+        self.assertContains(self.client.post(recepcion_url, recepcion), 'Explicá las diferencias')
+        liquidacion = self.caja.liquidacion
+        self.assertIsNone(liquidacion.recibido_en)
+        self.assertRedirects(self.client.post(recepcion_url, {**recepcion, 'observacion': 'Faltante en la entrega'}), detalle_url)
+        liquidacion.refresh_from_db()
+        self.assertEqual(liquidacion.entregado_por, self.cajero)
+        self.assertEqual(liquidacion.recibido_por, self.admin)
+        self.assertEqual(liquidacion.detalles.get(moneda=self.usd).diferencia, Decimal('-5'))
+        self.assertEqual(self.caja.saldos.get(moneda=self.usd).diferencia, Decimal('-10'))
+        self.assertRedirects(self.client.post(recepcion_url, entrega), detalle_url)
+        self.assertEqual(liquidacion.detalles.get(moneda=self.usd).recibido, Decimal('485'))
 
     def test_cajero_no_puede_abrir(self):
         with self.assertRaises(PermissionDenied):

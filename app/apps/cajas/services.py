@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.divisas.models import Moneda
 from apps.clientes.models import Cliente
 from .models import Caja, SaldoCaja, MovimientoCaja, CambioCaja, ConteoInicial, DetalleConteoInicial
+from .models import LiquidacionCaja, DetalleLiquidacionCaja
 
 MAXIMO = Decimal('9999999999999999.99')
 
@@ -153,6 +154,56 @@ def cerrar_caja(user, caja_id, montos, observacion=''):
     caja.observacion_cierre = observacion
     caja.save(update_fields=['cierre', 'observacion_cierre'])
     return caja
+
+
+@transaction.atomic
+def registrar_entrega(user, caja_id, destino, montos):
+    autorizar(user)
+    caja = Caja.objects.select_for_update().filter(pk=caja_id, cajero=user).first()
+    if caja is None:
+        raise PermissionDenied('Solo el cajero asignado puede registrar la entrega.')
+    if not caja.cierre:
+        raise ValidationError('Cerrá la caja antes de registrar la entrega.')
+    if LiquidacionCaja.objects.filter(caja=caja).exists():
+        raise ValidationError('La entrega de esta caja ya fue registrada.')
+    destino = destino.strip()
+    if not destino or len(destino) > 150:
+        raise ValidationError('Indicá un destino de hasta 150 caracteres.')
+    monedas = set(caja.saldos.values_list('moneda_id', flat=True))
+    if not monedas or set(montos) != monedas:
+        raise ValidationError('Ingresá los importes de todas las monedas de la caja.')
+    valores = {moneda_id: importe(monto) for moneda_id, monto in montos.items()}
+    liquidacion = LiquidacionCaja.objects.create(caja=caja, destino=destino, entregado_por=user)
+    DetalleLiquidacionCaja.objects.bulk_create([
+        DetalleLiquidacionCaja(liquidacion=liquidacion, moneda_id=moneda_id, entregado=monto)
+        for moneda_id, monto in valores.items()
+    ])
+    return liquidacion
+
+
+@transaction.atomic
+def confirmar_recepcion(user, caja_id, montos, observacion=''):
+    if not puede_administrar(user):
+        raise PermissionDenied('Solo un administrador puede confirmar la recepción.')
+    liquidacion = LiquidacionCaja.objects.select_for_update().filter(caja_id=caja_id).first()
+    if liquidacion is None or liquidacion.recibido_en:
+        raise ValidationError('La caja no tiene una entrega pendiente de recepción.')
+    if liquidacion.entregado_por_id == user.pk:
+        raise PermissionDenied('Otra persona debe confirmar la recepción.')
+    detalles = list(liquidacion.detalles.all())
+    if set(montos) != {detalle.moneda_id for detalle in detalles}:
+        raise ValidationError('Ingresá los importes recibidos de todas las monedas entregadas.')
+    for detalle in detalles:
+        detalle.recibido = importe(montos[detalle.moneda_id])
+    observacion = observacion.strip()
+    if any(detalle.diferencia for detalle in detalles) and not observacion:
+        raise ValidationError('Explicá las diferencias entre lo entregado y lo recibido.')
+    DetalleLiquidacionCaja.objects.bulk_update(detalles, ['recibido'])
+    liquidacion.recibido_por = user
+    liquidacion.recibido_en = timezone.now()
+    liquidacion.observacion_recepcion = observacion
+    liquidacion.save(update_fields=['recibido_por', 'recibido_en', 'observacion_recepcion'])
+    return liquidacion
 
 
 from decimal import ROUND_HALF_UP, localcontext

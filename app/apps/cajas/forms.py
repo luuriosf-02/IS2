@@ -22,6 +22,34 @@ class ConteoForm(forms.Form):
         return {m.pk: self.cleaned_data[f'moneda_{m.pk}'] for m in self.monedas}
 
 
+class EntregaForm(ConteoForm):
+    destino = forms.CharField(max_length=150, help_text='Por ejemplo, Tesorería.')
+
+    def __init__(self, *args, caja, **kwargs):
+        super().__init__(*args, caja=caja, **kwargs)
+        del self.fields['observacion']
+        self.order_fields(['destino'])
+        for saldo in caja.saldos.all():
+            self.fields[f'moneda_{saldo.moneda_id}'].initial = saldo.contado
+
+
+class RecepcionForm(forms.Form):
+    observacion = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 3}))
+
+    def __init__(self, *args, liquidacion, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.detalles = list(liquidacion.detalles.select_related('moneda'))
+        for detalle in self.detalles:
+            self.fields[f'moneda_{detalle.moneda_id}'] = forms.DecimalField(
+                label=f'Recibido en {detalle.moneda.codigo}', min_value=0, max_digits=18,
+                decimal_places=2, help_text=f'Entregado: {detalle.entregado}',
+            )
+        self.order_fields([f'moneda_{detalle.moneda_id}' for detalle in self.detalles] + ['observacion'])
+
+    def montos(self):
+        return {detalle.moneda_id: self.cleaned_data[f'moneda_{detalle.moneda_id}'] for detalle in self.detalles}
+
+
 class MovimientoForm(forms.Form):
     moneda = forms.ModelChoiceField(queryset=Moneda.objects.none())
     tipo = forms.ChoiceField(choices=MovimientoCaja.TIPOS)
