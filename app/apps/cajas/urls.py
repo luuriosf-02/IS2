@@ -10,4 +10,6 @@ urlpatterns = [
     path('<int:pk>/movimiento/', views.movimiento, name='movimiento'),
     path('movimientos/<int:pk>/anular/', views.anulacion, name='anulacion'),
     path('<int:pk>/cerrar/', views.cierre, name='cierre'),
+    path('<int:pk>/entrega/', views.entrega, name='entrega'),
+    path('<int:pk>/recepcion/', views.recepcion, name='recepcion'),
 ]

@@ -23,6 +23,35 @@
 {% for saldo in saldos %}<tr><td>{{ saldo.moneda.codigo }}</td><td>{{ saldo.inicial }}</td><td>{{ saldo.actual }}</td><td>{{ saldo.contado|default_if_none:'—' }}</td><td>{{ saldo.diferencia|default_if_none:'—' }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% if caja.cierre %}<p>Observación del cierre: {{ caja.observacion_cierre|default:'Sin observación' }}</p>{% endif %}
+{% if caja.cierre %}
+<h2>Liquidación de fondos</h2>
+{% with liquidacion=caja.liquidacion %}
+{% if liquidacion %}
+<p>Entregado por {{ liquidacion.entregado_por }} a {{ liquidacion.destino }} el {{ liquidacion.entregado_en|date:'d/m/Y H:i' }}.</p>
+{% if liquidacion.recibido_en %}
+<p>Recibido por {{ liquidacion.recibido_por }} el {{ liquidacion.recibido_en|date:'d/m/Y H:i' }}.</p>
+{% if liquidacion.observacion_recepcion %}<p>Observación: {{ liquidacion.observacion_recepcion }}</p>{% endif %}
+{% else %}
+<p>Pendiente de recepción.</p>
+{% if puede_administrar_cajas and liquidacion.entregado_por_id != request.user.pk %}
+<div class="acciones"><a href="{% url 'cajas:recepcion' caja.pk %}">Confirmar recepción</a></div>
+{% endif %}
+{% endif %}
+<div class="tabla"><table>
+<thead><tr><th>Moneda</th><th>Entregado</th><th>Recibido</th><th>Diferencia de entrega</th></tr></thead>
+<tbody>
+{% for detalle in liquidacion.detalles.all %}
+<tr><td>{{ detalle.moneda.codigo }}</td><td>{{ detalle.entregado }}</td><td>{{ detalle.recibido|default_if_none:'—' }}</td><td>{{ detalle.diferencia|default_if_none:'—' }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}
+<p>Pendiente de entrega.</p>
+{% if puede_operar_esta_caja %}
+<div class="acciones"><a href="{% url 'cajas:entrega' caja.pk %}">Registrar entrega</a></div>
+{% endif %}
+{% endif %}
+{% endwith %}
+{% endif %}
 <h2>Cambios de efectivo</h2>
 <p>Los cambios generan dos movimientos relacionados. Anular uno revierte el cambio completo.</p>
 <div class="tabla"><table><thead><tr><th>Cambio</th><th>Cliente</th><th>Recibido del cliente</th><th>Entregado al cliente</th><th>Tasas en PYG</th><th>Estado</th><th>Factura</th></tr></thead><tbody>
