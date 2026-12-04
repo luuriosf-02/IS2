@@ -1,9 +1,10 @@
 Documentación de Global Exchange
 ================================
 
-Global Exchange es una plataforma para la gestión de clientes,
-usuarios, vinculaciones, medios de pago, cajas, transacciones y facturación
-electrónica.
+Global Exchange es una aplicación web para casas de cambio. Permite
+consultar cotizaciones, simular la compra y venta de divisas, gestionar
+clientes y medios de pago, registrar operaciones de caja y emitir
+facturas electrónicas.
 
 La documentación siguiente fue generada a partir de los docstrings
 del código fuente.
