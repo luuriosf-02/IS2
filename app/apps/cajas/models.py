@@ -51,7 +51,7 @@ class SaldoCaja(models.Model):
         ordering = ['moneda__codigo']
         constraints = [
             models.UniqueConstraint(fields=['caja', 'moneda'], name='saldo_unico_caja_moneda'),
-            models.CheckConstraint(check=Q(inicial__gte=0) & Q(actual__gte=0), name='saldos_caja_no_negativos'),
+            models.CheckConstraint(check=Q(inicial__gte=0, actual__gte=0), name='saldos_caja_no_negativos'),
             models.CheckConstraint(check=Q(contado__isnull=True) | Q(contado__gte=0), name='conteo_caja_no_negativo'),
         ]
 
