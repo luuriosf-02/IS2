@@ -1,0 +1,16 @@
+apiVersion: 1
+
+datasources:
+  - name: PostgreSQL Global Exchange
+    type: postgres
+    access: proxy
+    url: db:5432
+    database: gblex
+    user: postgres
+    secureJsonData:
+      password: ${GF_DB_PASSWORD:-postgres}
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1500
+      timescaledb: false
+    isDefault: true
