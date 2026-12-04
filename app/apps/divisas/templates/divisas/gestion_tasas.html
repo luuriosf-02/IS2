@@ -69,7 +69,7 @@
                     {{ tasa_form.non_field_errors }}
 
                     <div class="form-grid">
-                        <div class="form-field">
+                        <div class="form-field full-width">
                             <label for="id_moneda">Divisa</label>
                             {{ tasa_form.moneda }}
                             {{ tasa_form.moneda.errors }}
@@ -139,6 +139,16 @@
 <script>
     const formatoTasa = new Intl.NumberFormat('es-PY', {maximumFractionDigits: 4});
 
+    function leerTasa(campo) {
+        const texto = campo.value.trim();
+        const formatoLocal = /^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{1,4}$/;
+        const formatoPunto = /^\d+(?:\.\d{1,4})?$/;
+        const tasa = formatoLocal.test(texto)
+            ? Number(texto.replace(/\./g, '').replace(',', '.'))
+            : formatoPunto.test(texto) ? Number(texto) : NaN;
+        return tasa >= Number(campo.dataset.minimo) ? tasa : NaN;
+    }
+
     document.querySelectorAll('[data-cotizacion]').forEach((formulario) => {
         const prefijo = formulario.dataset.prefijo || '';
 
@@ -147,10 +157,10 @@
                 const base = formulario.elements.namedItem(prefijo + 'tasa_base_' + operacion);
                 const margen = formulario.elements.namedItem(prefijo + 'margen_' + operacion);
                 const tasa = operacion === 'compra'
-                    ? base.valueAsNumber - margen.valueAsNumber
-                    : base.valueAsNumber + margen.valueAsNumber;
+                    ? leerTasa(base) - leerTasa(margen)
+                    : leerTasa(base) + leerTasa(margen);
                 const vista = formulario.querySelector('[data-tasa-cliente="' + operacion + '"]');
-                vista.value = base.validity.valid && margen.validity.valid && tasa > 0
+                vista.value = tasa > 0
                     ? '₲ ' + formatoTasa.format(tasa)
                     : '—';
             }

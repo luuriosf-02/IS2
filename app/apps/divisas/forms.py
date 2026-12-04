@@ -3,6 +3,7 @@ from decimal import Decimal
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
+from global_exchange.form_fields import DecimalLocalizadoField
 from .models import Moneda, TasaCambio
 
 
@@ -25,6 +26,7 @@ class CotizacionInicialForm(forms.ModelForm):
     class Meta:
         model = TasaCambio
         fields = ['tasa_base_compra', 'margen_compra', 'tasa_base_venta', 'margen_venta']
+        field_classes = dict.fromkeys(fields, DecimalLocalizadoField)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -33,7 +35,7 @@ class CotizacionInicialForm(forms.ModelForm):
             campo.required = True
             campo.min_value = Decimal('0.0001') if nombre.startswith('tasa_base') else Decimal('0')
             campo.validators.append(MinValueValidator(campo.min_value))
-            campo.widget.attrs.update({'class': 'form-control', 'min': str(campo.min_value), 'step': '0.0001'})
+            campo.widget.attrs.update({'class': 'form-control', 'data-minimo': str(campo.min_value)})
 
     def clean(self):
         datos = super().clean()

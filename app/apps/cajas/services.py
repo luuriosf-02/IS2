@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from django.contrib.auth import get_user_model
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from apps.divisas.models import Moneda, TasaCambio
 from .models import Caja, SaldoCaja, MovimientoCaja, CambioCaja, ConteoInicial, DetalleConteoInicial
@@ -70,21 +70,35 @@ def bloquear_caja(user, caja_id):
 
 
 @transaction.atomic
-def abrir_caja(user, cajero, montos, observacion=''):
+def abrir_caja(user, cajero, montos, observacion='', *, numero):
     autorizar_admin(user)
+    if numero not in Caja.Numero.values:
+        raise ValidationError('Seleccioná Caja 1 o Caja 2.')
     cajero = get_user_model().objects.select_for_update().get(pk=cajero.pk)
     if not es_cajero(cajero):
         raise ValidationError('Seleccioná un usuario activo con rol Cajero.')
     # El usuario asignado ya está bloqueado para evitar aperturas simultáneas.
     if Caja.objects.filter(cajero=cajero, cierre__isnull=True).exists():
         raise ValidationError('Ese cajero ya tiene una caja abierta o pendiente de aceptación.')
+    aperturas_del_numero = Caja.objects.filter(numero=numero, cierre__isnull=True)
+    error_numero_ocupado = f'{Caja.Numero(numero).label} ya está abierta o pendiente de aceptación.'
+    if aperturas_del_numero.exists():
+        raise ValidationError(error_numero_ocupado)
     monedas = list(Moneda.objects.filter(activa=True).order_by('pk'))
     if not monedas:
         raise ValidationError('No hay monedas activas.')
     if set(montos) != {m.pk for m in monedas}:
         raise ValidationError('Las monedas cambiaron. Recargá el formulario.')
     valores = {k: importe(v) for k, v in montos.items()}
-    caja = Caja.objects.create(cajero=cajero, abierta_por=user, observacion_apertura=observacion)
+    try:
+        with transaction.atomic():
+            caja = Caja.objects.create(
+                numero=numero, cajero=cajero, abierta_por=user, observacion_apertura=observacion,
+            )
+    except IntegrityError:
+        if aperturas_del_numero.exists():
+            raise ValidationError(error_numero_ocupado) from None
+        raise
     SaldoCaja.objects.bulk_create([SaldoCaja(caja=caja, moneda=m, inicial=valores[m.pk], actual=valores[m.pk]) for m in monedas])
     return caja
 
@@ -157,13 +171,15 @@ def cerrar_caja(user, caja_id, montos, observacion=''):
 
 
 def tasa_vigente(moneda, tipo):
+    if moneda.codigo == 'PYG':
+        return Decimal(1), None
     cotizacion = TasaCambio.objects.filter(moneda=moneda).order_by('-fecha_actualizacion', '-pk').first()
     if cotizacion is None:
         raise ValidationError(f'{moneda.codigo} no tiene una tasa configurada.')
     tasa = getattr(cotizacion, 'tasa_' + tipo)
     if not tasa.is_finite() or tasa <= 0:
         raise ValidationError(f'La tasa de {tipo} de {moneda.codigo} debe ser mayor que cero.')
-    return tasa
+    return tasa, getattr(cotizacion, 'tasa_base_' + tipo)
 
 
 def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
@@ -172,8 +188,8 @@ def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
     if len(monedas) != 2 or moneda_recibida_id not in monedas or moneda_entregada_id not in monedas:
         raise ValidationError('Seleccioná dos monedas activas diferentes.')
     recibida, entregada = monedas[moneda_recibida_id], monedas[moneda_entregada_id]
-    compra = Decimal(1) if recibida.codigo == 'PYG' else tasa_vigente(recibida, 'compra')
-    venta = Decimal(1) if entregada.codigo == 'PYG' else tasa_vigente(entregada, 'venta')
+    compra, base_compra = tasa_vigente(recibida, 'compra')
+    venta, base_venta = tasa_vigente(entregada, 'venta')
     tasa_venta_cruzada = None
     if recibida.codigo == 'PYG':
         tasa, tipo = venta, 'venta'
@@ -190,6 +206,7 @@ def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
         'recibida': recibida, 'entregada': entregada, 'monto': monto,
         'resultado': resultado, 'tasa': tasa, 'tipo': tipo,
         'tasa_venta_cruzada': tasa_venta_cruzada,
+        'tasa_base_compra': base_compra, 'tasa_base_venta': base_venta,
     }
 
 
@@ -209,6 +226,9 @@ def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, refe
     }
     if c['tasa_venta_cruzada'] is not None:
         payload['tasa_venta_cruzada'] = str(c['tasa_venta_cruzada'])
+    for campo in ('tasa_base_compra', 'tasa_base_venta'):
+        if c[campo] is not None:
+            payload[campo] = str(c[campo])
     return c, signing.dumps(payload, salt=SALT_CAMBIO)
 
 
@@ -222,18 +242,23 @@ def confirmar_cambio(user, caja_id, token):
         raise PermissionDenied('La cotización no pertenece a tu caja.')
     caja = bloquear_caja(user, caja_id)
     venta_cruzada = Decimal(d['tasa_venta_cruzada']) if 'tasa_venta_cruzada' in d else None
+    base_compra = Decimal(d['tasa_base_compra']) if 'tasa_base_compra' in d else None
+    base_venta = Decimal(d['tasa_base_venta']) if 'tasa_base_venta' in d else None
     anterior = CambioCaja.objects.filter(clave=d['clave']).first()
     if anterior:
         if (anterior.caja_id, anterior.moneda_recibida_id, anterior.moneda_entregada_id,
             anterior.monto_recibido, anterior.monto_entregado, anterior.tasa,
-            anterior.tipo_tasa, anterior.referencia, anterior.tasa_venta_cruzada) != (
+            anterior.tipo_tasa, anterior.referencia, anterior.tasa_venta_cruzada,
+            anterior.tasa_base_compra, anterior.tasa_base_venta) != (
             caja_id, d['recibida'], d['entregada'], Decimal(d['monto']),
-            Decimal(d['resultado']), Decimal(d['tasa']), d['tipo'], d['referencia'], venta_cruzada):
+            Decimal(d['resultado']), Decimal(d['tasa']), d['tipo'], d['referencia'],
+            venta_cruzada, base_compra, base_venta):
             raise ValidationError('La solicitud ya se utilizó para otro cambio.')
         return anterior
     c = cotizar_cambio(d['recibida'], d['entregada'], d['monto'])
-    if (c['tasa'], c['tasa_venta_cruzada'], c['resultado'], c['tipo']) != (
-        Decimal(d['tasa']), venta_cruzada, Decimal(d['resultado']), d['tipo']
+    if (c['tasa'], c['tasa_venta_cruzada'], c['resultado'], c['tipo'],
+        c['tasa_base_compra'], c['tasa_base_venta']) != (
+        Decimal(d['tasa']), venta_cruzada, Decimal(d['resultado']), d['tipo'], base_compra, base_venta
     ):
         raise ValidationError('La tasa cambió. Volvé a calcular antes de confirmar.')
     saldos = {s.moneda_id: s for s in SaldoCaja.objects.select_for_update().filter(
@@ -251,6 +276,7 @@ def confirmar_cambio(user, caja_id, token):
         caja=caja, moneda_recibida=c['recibida'], moneda_entregada=c['entregada'],
         monto_recibido=c['monto'], monto_entregado=c['resultado'], tasa=c['tasa'],
         tasa_venta_cruzada=c['tasa_venta_cruzada'], tipo_tasa=c['tipo'],
+        tasa_base_compra=base_compra, tasa_base_venta=base_venta,
         clave=d['clave'], referencia=d['referencia'], creado_por=user)
     for moneda, tipo, monto in [(c['recibida'], 'ingreso', c['monto']), (c['entregada'], 'egreso', c['resultado'])]:
         MovimientoCaja.objects.create(caja=caja, cambio=cambio, moneda=moneda, tipo=tipo,

@@ -1,6 +1,6 @@
 {% extends 'cajas/base.html' %}
 {% block caja_content %}
-<h1>Caja #{{ caja.pk }}</h1>
+<h1>{{ caja.nombre }}</h1>
 <p>Cajero: {{ caja.cajero }} · Asignación: {{ caja.apertura|date:'d/m/Y H:i' }}</p>
 <p>{{ caja.observacion_apertura }}</p><p>Abierta por: {{ caja.abierta_por|default:"Sin registro (caja anterior)" }}</p>
 <div class="acciones"><a href="{% url 'cajas:lista' %}">Mis cajas</a>

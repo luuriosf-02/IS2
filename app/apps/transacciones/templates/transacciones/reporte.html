@@ -1,9 +1,11 @@
 {% extends "layouts/base.html" %}
+{% load i18n %}
 
 {% block title %}{% if ganancias %}Reporte de ganancias{% else %}Reporte de transacciones{% endif %} | Global Exchange{% endblock %}
 
 {% block content %}
 {% include "components/navbar.html" %}
+{% language "es-ar" %}
 <main class="main-container transaction-history-page">
     <div class="page-back">
         <a href="{% url 'home' %}" class="btn btn-outline">Volver al inicio</a>
@@ -12,11 +14,12 @@
     <nav class="inline-actions" aria-label="Reportes">
         <a href="{% url 'transacciones:reporte' %}" class="btn {% if ganancias %}btn-outline{% else %}btn-primary{% endif %}" {% if not ganancias %}aria-current="page"{% endif %}>Transacciones</a>
         <a href="{% url 'transacciones:ganancias' %}" class="btn {% if ganancias %}btn-primary{% else %}btn-outline{% endif %}" {% if ganancias %}aria-current="page"{% endif %}>Ganancias</a>
+        <a href="{% url 'transacciones:tablero_ganancias' %}" class="btn btn-outline">Tablero de ganancias</a>
     </nav>
 
     <section class="transaction-history-section">
         <form method="get">
-            <p>{% if ganancias %}Operaciones pagadas del conversor por fecha de finalización.{% else %}Operaciones del conversor por fecha de creación.{% endif %}</p>
+            <p>{% if ganancias %}Pagos del conversor y cambios confirmados en caja, por fecha de finalización o confirmación.{% else %}Operaciones del conversor por fecha de creación y cambios de caja por fecha de confirmación.{% endif %}</p>
             {{ filtros.non_field_errors }}
             <div class="form-grid">
                 {% for campo in filtros %}
@@ -36,9 +39,9 @@
 
     {% if ganancias and resumen %}
         <section class="transaction-history-section" aria-labelledby="resumen-ganancias">
-            <h2 id="resumen-ganancias">Ganancia por divisa</h2>
+            <h2 id="resumen-ganancias">Ganancia por divisa o par de divisas</h2>
             <p>
-                {% if sin_datos == pagina.paginator.count %}
+                {% if not con_datos %}
                     <strong>Ganancia total sin datos</strong>
                 {% else %}
                     <strong>Ganancia calculada total Gs. {{ total_ganancia|floatformat:"2g" }}</strong>
@@ -53,7 +56,7 @@
                     <tbody>
                         {% for fila in resumen %}
                             <tr>
-                                <td>{{ fila.divisa__codigo|default:"Sin divisa" }}</td>
+                                <td>{{ fila.divisa_reporte|default:"Sin divisa" }}</td>
                                 <td>{% if fila.total is None %}Sin datos{% else %}{{ fila.total|floatformat:"2g" }}{% endif %}</td>
                                 <td>{{ fila.sin_datos }}</td>
                             </tr>
@@ -64,9 +67,9 @@
         </section>
     {% endif %}
 
-    {% if not filtros.errors %}
+    {% if not filtros.errors and filtros.canal.value != 'caja' %}
         <section class="transaction-history-section" aria-labelledby="detalle-reporte">
-            <h2 id="detalle-reporte">Detalle de operaciones</h2>
+            <h2 id="detalle-reporte">Operaciones del conversor</h2>
             {% if pagina.object_list %}
                 <div class="table-wrapper">
                     <table class="links-table">
@@ -119,11 +122,11 @@
                 {% if pagina.has_other_pages %}
                     <nav class="inline-actions" aria-label="Páginas del reporte">
                         {% if pagina.has_previous %}
-                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.previous_page_number }}">Anterior</a>
+                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.previous_page_number }}#detalle-reporte">Anterior</a>
                         {% endif %}
                         <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
                         {% if pagina.has_next %}
-                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.next_page_number }}">Siguiente</a>
+                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.next_page_number }}#detalle-reporte">Siguiente</a>
                         {% endif %}
                     </nav>
                 {% endif %}
@@ -132,5 +135,9 @@
             {% endif %}
         </section>
     {% endif %}
+    {% if not filtros.errors and filtros.canal.value != 'conversor' %}
+        {% include "transacciones/_reporte_caja.html" %}
+    {% endif %}
 </main>
+{% endlanguage %}
 {% endblock %}

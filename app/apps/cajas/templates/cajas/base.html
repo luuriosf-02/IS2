@@ -84,7 +84,41 @@
         return BigInt(partes[0]) * 100n + BigInt((partes[1] || '').padEnd(2, '0'));
     }
 
+    function conservarCursor(campo, tokens) {
+        let vistos = 0;
+        let posicion = 0;
+        while (posicion < campo.value.length && vistos < tokens) {
+            if (campo.value[posicion] !== '.') vistos++;
+            posicion++;
+        }
+        if (document.activeElement === campo) campo.setSelectionRange(posicion, posicion);
+    }
+
     function iniciar() {
+        document.querySelectorAll('[data-monto-cierre]').forEach(function (campo) {
+            campo.addEventListener('input', function (evento) {
+                const antes = campo.value;
+                const tokens = antes.slice(0, campo.selectionStart).replace(/\./g, '').length;
+                if (evento.inputType === 'insertFromPaste') {
+                    const texto = antes.trim();
+                    const formatoLocal = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/;
+                    if (/^\d+\.\d{1,2}$/.test(texto)) {
+                        campo.value = mostrar(texto);
+                    } else if (formatoLocal.test(texto)) {
+                        campo.value = mostrar(leer(texto));
+                    }
+                    return;
+                }
+                const valor = leer(antes);
+                if (!valor) return;
+                campo.value = mostrar(valor) + (antes.endsWith(',') ? ',' : '');
+                conservarCursor(campo, tokens);
+            });
+            campo.addEventListener('blur', function () {
+                if (campo.value.endsWith(',')) campo.value = campo.value.slice(0, -1);
+            });
+        });
+
         document.querySelectorAll('.caja-shell form input[type="number"]').forEach(function (campo) {
             const nombre = campo.name;
             if (!nombre || campo.dataset.milesListo) return;
@@ -134,13 +168,7 @@
                 if (formatear && valor !== null && antes !== '') {
                     const comaFinal = antes.endsWith(',');
                     campo.value = mostrar(valor) + (comaFinal ? ',' : '');
-                    let vistos = 0;
-                    let nuevaPosicion = 0;
-                    while (nuevaPosicion < campo.value.length && vistos < tokens) {
-                        if (campo.value[nuevaPosicion] !== '.') vistos++;
-                        nuevaPosicion++;
-                    }
-                    if (document.activeElement === campo) campo.setSelectionRange(nuevaPosicion, nuevaPosicion);
+                    conservarCursor(campo, tokens);
                 }
             }
 

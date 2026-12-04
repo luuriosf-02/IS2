@@ -204,6 +204,84 @@
   margin-top: 2.5rem;
 }
 
+.ganancias-indicadores,
+.ganancias-graficos {
+  display: grid;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.ganancias-indicadores {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
+.ganancias-graficos {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+}
+
+.ganancias-indicadores dt {
+  color: var(--color-neutral-700);
+}
+
+.ganancias-indicadores dd {
+  margin: 0.4rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ganancias-graficos h2 {
+  margin: 0 0 1rem;
+}
+
+.ganancias-graficos > .card {
+  min-width: 0;
+}
+
+.ganancias-barras {
+  display: grid;
+  gap: 1rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.ganancias-barra-etiqueta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ganancias-barra {
+  position: relative;
+  height: 0.65rem;
+  margin-top: 0.35rem;
+  background: var(--color-neutral-100);
+  border-radius: var(--radius-sm);
+}
+
+.ganancias-barra::after {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--color-neutral-700);
+  content: '';
+}
+
+.ganancias-barra span {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-700);
+}
+
+.ganancias-barra .ganancias-barra-negativa {
+  inset: 0 50% 0 auto;
+  background: var(--color-danger);
+}
+
 .transaction-history-section h2 {
   margin: 0 0 1rem;
   color: var(--color-neutral-900);

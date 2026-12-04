@@ -1,6 +1,6 @@
 {% extends 'cajas/base.html' %}
 {% block caja_content %}
-<h1>Realizar cambio · Caja #{{ caja.pk }}</h1>
+<h1>Realizar cambio · {{ caja.nombre }}</h1>
 <p>Elegí dos monedas distintas de tu caja e ingresá el monto que entrega el cliente.</p>
 {% if cotizacion %}
 <h2>Confirmar operación</h2>

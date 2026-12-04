@@ -76,9 +76,9 @@ class DivisasTestCase(TestCase):
             'nombre': 'Euro',
             'simbolo': '€',
             'activa': 'on',
-            'inicial-tasa_base_compra': '7200.1234',
-            'inicial-margen_compra': '7200.1234',
-            'inicial-tasa_base_venta': '7300.5678',
+            'inicial-tasa_base_compra': '7200,1234',
+            'inicial-margen_compra': '7200,1234',
+            'inicial-tasa_base_venta': '7300,5678',
             'inicial-margen_venta': '100',
         }
         respuesta_invalida = self.client.post(url, datos)
@@ -161,9 +161,9 @@ class DivisasTestCase(TestCase):
                 'action': 'editar_tasa',
                 'tasa_id': str(tasa.pk),
                 'moneda': str(moneda.pk),
-                'tasa_base_compra': '7650.5',
+                'tasa_base_compra': '7650,5',
                 'margen_compra': '50',
-                'tasa_base_venta': '7600.75',
+                'tasa_base_venta': '7600,75',
                 'margen_venta': '100',
             }
         )

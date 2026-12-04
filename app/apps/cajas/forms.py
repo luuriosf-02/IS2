@@ -4,11 +4,13 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 from apps.divisas.models import Moneda
-from .models import MovimientoCaja
+from global_exchange.form_fields import DecimalLocalizadoField
+from .models import Caja, MovimientoCaja
 
 
 class ConteoForm(forms.Form):
     observacion = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 3}))
+    campo_monto = forms.DecimalField
 
     def __init__(self, *args, caja=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -17,10 +19,20 @@ class ConteoForm(forms.Form):
         else:
             self.monedas = list(Moneda.objects.filter(activa=True).order_by('codigo'))
         for moneda in self.monedas:
-            self.fields[f'moneda_{moneda.pk}'] = forms.DecimalField(label=f'{moneda.nombre} ({moneda.codigo})', min_value=0, max_digits=18, decimal_places=2, initial=0)
+            self.fields[f'moneda_{moneda.pk}'] = self.campo_monto(
+                label=f'{moneda.nombre} ({moneda.codigo})', min_value=0, max_digits=18, decimal_places=2, initial=0,
+            )
 
     def montos(self):
         return {m.pk: self.cleaned_data[f'moneda_{m.pk}'] for m in self.monedas}
+
+
+class CierreForm(ConteoForm):
+    def campo_monto(self, **kwargs):
+        return DecimalLocalizadoField(
+            **kwargs, agrupar_miles=True,
+            widget=forms.TextInput(attrs={'data-monto-cierre': '', 'placeholder': '1.000.000,50'}),
+        )
 
 
 class MovimientoForm(forms.Form):
@@ -42,13 +54,16 @@ class AnulacionForm(forms.Form):
 
 
 class AperturaForm(ConteoForm):
+    numero = forms.TypedChoiceField(
+        label='Caja', choices=[('', 'Seleccioná una caja'), *Caja.Numero.choices], coerce=int,
+    )
     cajero = forms.ModelChoiceField(queryset=get_user_model().objects.none(), label='Cajero asignado')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['cajero'].queryset = get_user_model().objects.filter(is_active=True).filter(
             Q(profile__role='Cajero') | Q(groups__name='Cajero')).distinct().order_by('username')
-        self.order_fields(['cajero', *[f'moneda_{m.pk}' for m in self.monedas], 'observacion'])
+        self.order_fields(['numero', 'cajero', *[f'moneda_{m.pk}' for m in self.monedas], 'observacion'])
 
 
 class CambioForm(forms.Form):

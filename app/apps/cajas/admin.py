@@ -11,7 +11,7 @@ class SoloLecturaAdmin(admin.ModelAdmin):
 
 @admin.register(Caja)
 class CajaAdmin(SoloLecturaAdmin):
-    list_display = ['id', 'cajero', 'apertura', 'cierre']
+    list_display = ['id', 'nombre', 'cajero', 'apertura', 'cierre']
     list_filter = ['cajero']
 
 @admin.register(SaldoCaja)

@@ -24,7 +24,7 @@ class CajasActualizadasTest(TestCase):
         self.tasa = TasaCambio.objects.create(moneda=self.usd, tasa_compra=7800, tasa_venta=8000)
         self.montos = {m.pk: Decimal('0') for m in Moneda.objects.filter(activa=True)}
         self.montos.update({self.pyg.pk: Decimal('1000000'), self.usd.pk: Decimal('500')})
-        self.caja = services.abrir_caja(self.admin, self.cajero, self.montos)
+        self.caja = services.abrir_caja(self.admin, self.cajero, self.montos, numero=1)
         services.aceptar_caja(self.cajero, self.caja.pk, self.montos)
 
     def token(self, origen=None, destino=None, monto='800000', clave=None):
@@ -38,18 +38,40 @@ class CajasActualizadasTest(TestCase):
         self.assertEqual(self.caja.abierta_por, self.admin)
         self.assertEqual(self.caja.cajero, self.cajero)
 
+    def test_administrador_elige_caja_disponible_desde_el_formulario(self):
+        self.client.force_login(self.admin, backend='django.contrib.auth.backends.ModelBackend')
+        url = reverse('cajas:apertura')
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, 'Caja 1')
+        self.assertContains(respuesta, 'Caja 2')
+        datos = {'cajero': self.otro.pk, **{f'moneda_{pk}': monto for pk, monto in self.montos.items()}}
+        self.assertIn('numero', self.client.post(url, dict(datos, numero=3)).context['form'].errors)
+        respuesta = self.client.post(url, dict(datos, numero=1))
+        self.assertContains(respuesta, 'Caja 1 ya está abierta o pendiente de aceptación.')
+        respuesta = self.client.post(url, dict(datos, numero=2))
+        caja = Caja.objects.get(cajero=self.otro)
+        self.assertEqual(caja.numero, 2)
+        self.assertRedirects(respuesta, reverse('cajas:detalle', args=[caja.pk]))
+        self.assertContains(self.client.get(reverse('cajas:detalle', args=[caja.pk])), '<h1>Caja 2</h1>')
+
+    def test_numero_se_reutiliza_tras_el_cierre(self):
+        services.cerrar_caja(self.cajero, self.caja.pk, self.saldos())
+        nueva = services.abrir_caja(self.admin, self.otro, self.montos, numero=1)
+        self.assertEqual(nueva.numero, self.caja.numero)
+        self.assertNotEqual(nueva.pk, self.caja.pk)
+
     def test_cajero_no_puede_abrir(self):
         with self.assertRaises(PermissionDenied):
-            services.abrir_caja(self.cajero, self.otro, self.montos)
+            services.abrir_caja(self.cajero, self.otro, self.montos, numero=2)
 
     def test_no_dos_cajas_abiertas(self):
         with self.assertRaises(ValidationError):
-            services.abrir_caja(self.admin, self.cajero, self.montos)
+            services.abrir_caja(self.admin, self.cajero, self.montos, numero=2)
 
     def test_no_asignar_a_cliente(self):
         cliente = get_user_model().objects.create_user(username='cliente_cajas_qa')
         with self.assertRaises(ValidationError):
-            services.abrir_caja(self.admin, cliente, self.montos)
+            services.abrir_caja(self.admin, cliente, self.montos, numero=2)
 
     def test_guaranies_a_dolares(self):
         c = services.confirmar_cambio(self.cajero, self.caja.pk, self.token())
@@ -73,7 +95,7 @@ class CajasActualizadasTest(TestCase):
         TasaCambio.objects.create(moneda=entregada, tasa_compra=8500, tasa_venta=9000)
         services.cerrar_caja(self.cajero, self.caja.pk, self.saldos())
         montos = {**self.montos, recibida.pk: Decimal('0'), entregada.pk: Decimal('100')}
-        self.caja = services.abrir_caja(self.admin, self.cajero, montos)
+        self.caja = services.abrir_caja(self.admin, self.cajero, montos, numero=1)
         services.aceptar_caja(self.cajero, self.caja.pk, montos)
         self.client.force_login(self.cajero)
         url = reverse('cajas:cambio', args=[self.caja.pk])
@@ -117,7 +139,7 @@ class CajasActualizadasTest(TestCase):
         tasa = TasaCambio.objects.create(moneda=eur, tasa_compra=8500, tasa_venta=9000)
         services.cerrar_caja(self.cajero, self.caja.pk, self.saldos())
         montos = {**self.montos, eur.pk: Decimal('100')}
-        self.caja = services.abrir_caja(self.admin, self.cajero, montos)
+        self.caja = services.abrir_caja(self.admin, self.cajero, montos, numero=1)
         services.aceptar_caja(self.cajero, self.caja.pk, montos)
         token = self.token(self.usd, eur, '100')
         tasa.tasa_venta = Decimal('9000.0001')
@@ -214,6 +236,17 @@ class CajasActualizadasTest(TestCase):
         services.cerrar_caja(self.cajero, self.caja.pk, conteo, 'Faltante de un dólar')
         self.assertEqual(self.caja.saldos.get(moneda=self.usd).diferencia, Decimal('-1'))
 
+    def test_cierre_recibe_importes_con_separadores_locales(self):
+        self.client.force_login(self.cajero, backend='django.contrib.auth.backends.ModelBackend')
+        url = reverse('cajas:cierre', args=[self.caja.pk])
+        self.assertContains(self.client.get(url), 'data-monto-cierre')
+        montos = {f'moneda_{pk}': '0' for pk in self.saldos()}
+        montos.update({f'moneda_{self.pyg.pk}': '1.000.000', f'moneda_{self.usd.pk}': '500,25'})
+        respuesta = self.client.post(url, {**montos, 'observacion': 'Diferencia en conteo'})
+        self.assertRedirects(respuesta, reverse('cajas:detalle', args=[self.caja.pk]))
+        self.assertEqual(self.caja.saldos.get(moneda=self.pyg).contado, Decimal('1000000'))
+        self.assertEqual(self.caja.saldos.get(moneda=self.usd).contado, Decimal('500.25'))
+
     def test_fallo_al_crear_movimientos_revierte_saldos(self):
         from unittest.mock import patch
         antes = self.saldos()
@@ -246,7 +279,7 @@ class CajasActualizadasTest(TestCase):
 class AceptacionCajaTest(TestCase):
     def setUp(self):
         CajasActualizadasTest.setUp(self)
-        self.pendiente = services.abrir_caja(self.admin, self.otro, self.montos)
+        self.pendiente = services.abrir_caja(self.admin, self.otro, self.montos, numero=2)
 
     def test_asignacion_queda_pendiente(self):
         self.assertFalse(self.pendiente.habilitada)
@@ -312,7 +345,7 @@ class AceptacionCajaTest(TestCase):
 
     def test_no_dos_asignaciones_pendientes(self):
         with self.assertRaises(ValidationError):
-            services.abrir_caja(self.admin, self.otro, self.montos)
+            services.abrir_caja(self.admin, self.otro, self.montos, numero=2)
 
     def test_vistas_conteo_diferencia_y_aceptacion(self):
         self.client.force_login(self.otro)
