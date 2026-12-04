@@ -339,9 +339,19 @@ def _cash_exchange_transaction(cambio):
 DOCUMENT_NUMBER_RANGES = {
     #"factura": (285, 296),
     #"nota_credito": (97, 108),
-    "factura": (292, 296),
-    "nota_credito": (103, 108),
+    "factura": (297, 305),
+    "nota_credito": (109, 115),
 }
+
+
+def _next_pending_document_number():
+    from .models import FacturaElectronica
+
+    for n in range(1, 1_000_000):
+        candidato = f"P{n:06d}"
+        if not FacturaElectronica.objects.filter(numero_documento=candidato).exists():
+            return candidato
+    raise FacturaSeguraError("No hay códigos internos pendientes disponibles.")
 
 
 def _reserve_document_number(tipo_documento):
@@ -518,16 +528,36 @@ def emitir_documento(
             **invoice_lookup,
             tipo_documento=tipo_documento,
         ).first()
-        if factura is not None:
-            if factura.estado != FacturaElectronica.ESTADO_ERROR:
-                return factura
+        if factura is not None and factura.estado not in (
+            FacturaElectronica.ESTADO_ERROR,
+            FacturaElectronica.ESTADO_PENDIENTE,
+        ):
+            return factura
 
-            factura.numero_documento = _reserve_document_number(tipo_documento)
-            factura.estado = FacturaElectronica.ESTADO_EMITIENDO
+        try:
+            numero_reservado = _reserve_document_number(tipo_documento)
+            es_comprobante_pendiente = False
+        except FacturaSeguraError as exc:
+            if "agotó el rango de numeración" not in str(exc):
+                raise
+            numero_reservado = _next_pending_document_number()
+            es_comprobante_pendiente = True
+
+        if factura is not None:
+            factura.numero_documento = numero_reservado
+            factura.estado = (
+                FacturaElectronica.ESTADO_PENDIENTE
+                if es_comprobante_pendiente
+                else FacturaElectronica.ESTADO_EMITIENDO
+            )
             factura.cdc = ""
             factura.documento = {}
             factura.respuesta = {}
-            factura.error = ""
+            factura.error = (
+                "Comprobante no fiscal pendiente: rango de numeración agotado."
+                if es_comprobante_pendiente
+                else ""
+            )
             factura.save(
                 update_fields=[
                     "numero_documento",
@@ -545,9 +575,21 @@ def emitir_documento(
                 tipo_documento=tipo_documento,
                 motivo=motivo_nota.strip()[:500],
                 stripe_refund_id=stripe_refund_id,
-                numero_documento=_reserve_document_number(tipo_documento),
-                estado=FacturaElectronica.ESTADO_EMITIENDO,
+                numero_documento=numero_reservado,
+                estado=(
+                    FacturaElectronica.ESTADO_PENDIENTE
+                    if es_comprobante_pendiente
+                    else FacturaElectronica.ESTADO_EMITIENDO
+                ),
+                error=(
+                    "Comprobante no fiscal pendiente: rango de numeración agotado."
+                    if es_comprobante_pendiente
+                    else ""
+                ),
             )
+
+        if es_comprobante_pendiente:
+            return factura
 
     try:
         documento = build_document(factura.numero_documento)
