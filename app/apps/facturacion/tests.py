@@ -199,8 +199,9 @@ class FacturaSeguraServiceTests(SimpleTestCase):
 
         self.assertEqual(services.consultar_estado_sifen("cdc-1"), "Aprobado")
 
-    @patch("apps.facturacion.services.send_mail")
+    @patch("apps.facturacion.services.send_mail", return_value=1)
     @patch("apps.facturacion.services.consultar_estado_sifen", return_value="Aprobado")
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend")
     def test_notifica_aprobacion_con_links_kude_xml(self, consultar, send_mail):
         cliente = SimpleNamespace(
             nombre_razon_social="Cliente prueba",
@@ -232,6 +233,42 @@ class FacturaSeguraServiceTests(SimpleTestCase):
         self.assertTrue(enviado)
         self.assertIn("kude", send_mail.call_args.kwargs["message"])
         self.assertIn("xml", send_mail.call_args.kwargs["message"])
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        EMAIL_HOST="",
+        EMAIL_HOST_USER="",
+        EMAIL_HOST_PASSWORD="",
+    )
+    @patch("apps.facturacion.services.send_mail")
+    @patch("apps.facturacion.services.consultar_estado_sifen", return_value="Aprobado")
+    def test_correo_smtp_incompleto_se_omite(self, consultar, send_mail):
+        cliente = SimpleNamespace(
+            nombre_razon_social="Cliente prueba",
+            email="cliente@example.test",
+            creado_por_id=None,
+            creado_por=None,
+            pk=999,
+        )
+        factura = SimpleNamespace(
+            pk=12,
+            cdc="1" * 44,
+            estado="emitida",
+            aprobacion_notificada=False,
+            numero_documento="0000292",
+            transaccion_id=1,
+            transaccion=SimpleNamespace(cliente=cliente),
+            cambio_caja=None,
+        )
+        with patch.object(
+            services.UserClientLink.objects,
+            "filter",
+            return_value=Mock(exclude=Mock(return_value=Mock(values_list=Mock(return_value=[])))),
+        ):
+            enviado = services.notificar_aprobacion_sifen(factura)
+
+        self.assertFalse(enviado)
+        send_mail.assert_not_called()
 
 
 @override_settings(

@@ -760,6 +760,8 @@ def notificar_aprobacion_sifen(factura):
 
     if not destinatarios:
         return False
+    if not _correo_configurado():
+        return False
 
     base_url = settings.SITE_BASE_URL
     kude_url = f"{base_url}{reverse('facturacion:descargar', args=[factura.pk, 'kude'])}"
@@ -772,14 +774,34 @@ def notificar_aprobacion_sifen(factura):
         f"Descargar XML: {xml_url}\n"
     )
 
-    send_mail(
-        subject=f"Factura {factura.numero_documento} aprobada por SIFEN",
-        message=mensaje,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=sorted(destinatarios),
-        fail_silently=False,
-    )
+    try:
+        enviados = send_mail(
+            subject=f"Factura {factura.numero_documento} aprobada por SIFEN",
+            message=mensaje,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=sorted(destinatarios),
+            fail_silently=True,
+        )
+    except Exception:
+        return False
+
+    if enviados < 1:
+        return False
 
     factura.aprobacion_notificada = True
     factura.save(update_fields=["aprobacion_notificada", "fecha_actualizacion"])
     return True
+
+
+def _correo_configurado():
+    backend = getattr(settings, "EMAIL_BACKEND", "")
+    if backend.endswith(".console.EmailBackend"):
+        return True
+    if not backend.endswith(".smtp.EmailBackend"):
+        return False
+    return bool(
+        getattr(settings, "EMAIL_HOST", "")
+        and getattr(settings, "EMAIL_HOST_USER", "")
+        and getattr(settings, "EMAIL_HOST_PASSWORD", "")
+        and getattr(settings, "DEFAULT_FROM_EMAIL", "")
+    )
