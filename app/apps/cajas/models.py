@@ -106,6 +106,11 @@ class MovimientoCaja(models.Model):
 class CambioCaja(models.Model):
     """Cambio presencial de efectivo; conserva los importes y la cotización aplicada."""
     caja = models.ForeignKey(Caja, on_delete=models.PROTECT, related_name='cambios')
+    cliente = models.ForeignKey(
+        'clientes.Cliente', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='cambios_caja',
+        help_text='Cliente asociado al cambio, necesario para emitir factura.',
+    )
     moneda_recibida = models.ForeignKey('divisas.Moneda', on_delete=models.PROTECT, related_name='+')
     moneda_entregada = models.ForeignKey('divisas.Moneda', on_delete=models.PROTECT, related_name='+')
     monto_recibido = models.DecimalField(max_digits=18, decimal_places=2)
@@ -114,6 +119,10 @@ class CambioCaja(models.Model):
     tasa_venta_cruzada = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     tasa_base_compra = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     tasa_base_venta = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    tasa_referencia = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True,
+        help_text='Tasa de referencia vigente al momento del cambio, para el cálculo de ganancias.',
+    )
     tipo_tasa = models.CharField(max_length=6, choices=[('compra', 'Compra'), ('venta', 'Venta'), ('cruce', 'Cruce')])
     referencia = models.CharField(max_length=100, blank=True)
     clave = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

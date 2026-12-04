@@ -78,6 +78,11 @@
                             {{ tasa_form.moneda.errors }}
                         </div>
                         {% include 'divisas/_campos_cotizacion.html' with campos=tasa_form %}
+                        <div class="form-field">
+                            <label for="id_tasa_referencia">Tasa de Referencia <small>(opcional, para cálculo de ganancias)</small></label>
+                            {{ tasa_form.tasa_referencia }}
+                            {{ tasa_form.tasa_referencia.errors }}
+                        </div>
                     </div>
 
                     <div class="inline-actions">
@@ -102,6 +107,7 @@
                         <th>Moneda</th>
                         <th>Compra</th>
                         <th>Venta</th>
+                        <th>Referencia</th>
                         <th>Última Actualización</th>
                         <th>Modificado Por</th>
                         <th>Estado</th>
@@ -115,6 +121,7 @@
                             <td><strong>{{ t.moneda.codigo|default:t.moneda }}</strong></td>
                             <td class="price-positive">{{ t.tasa_compra|floatformat:"-2" }}</td>
                             <td class="price-negative">{{ t.tasa_venta|floatformat:"-2" }}</td>
+                            <td>{% if t.tasa_referencia %}{{ t.tasa_referencia|floatformat:"-2" }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
                             <td>{{ t.fecha_actualizacion|date:"H:i - d/m/Y" }}</td>
                             <td>{{ t.usuario_modificador|default:"Sistema" }}</td>
                             <td>{% if t.pk == t.vigente_pk %}Vigente{% else %}Anterior{% endif %}</td>
@@ -135,7 +142,7 @@
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="7" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
+                            <td colspan="8" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
                         </tr>
                     {% endif %}
                 </tbody>

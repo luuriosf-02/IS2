@@ -1,16 +1,20 @@
 # apps/dashboard/views.py
+import logging
 from decimal import Decimal, InvalidOperation
+import stripe
 from django.shortcuts import render, redirect
 from django.contrib.auth import logout as django_logout
 from django.db.models import OuterRef, Subquery
 
 from apps.divisas.models import Moneda, TasaCambio
 from apps.payments.models import MedioPago
+from apps.stripe.services import sync_customer_payment_methods
 from apps.transacciones.models import Transaccion
 from apps.transacciones.permissions import puede_ver_reportes
 from apps.users.client_selection import get_selected_client
 
 PYG_CODE = 'PYG'
+logger = logging.getLogger(__name__)
 
 
 def get_currencies():
@@ -111,6 +115,15 @@ def home(request):
         cliente_activo = get_selected_client(request)
         if cliente_activo and not cliente_activo.activo:
             cliente_activo = None
+        if cliente_activo:
+            try:
+                sync_customer_payment_methods(cliente_activo)
+            except stripe.error.StripeError:
+                logger.warning(
+                    "No se pudieron sincronizar medios de pago para el cliente %s",
+                    cliente_activo.pk,
+                    exc_info=True,
+                )
         es_grupo_analista = request.user.groups.filter(name__icontains='analista').exists()
         es_usuario_analista = request.user.username.lower() in ['analista', 'analista cambiario']
         es_analista = (

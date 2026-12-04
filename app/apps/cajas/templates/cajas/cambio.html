@@ -4,6 +4,7 @@
 <p>Elegí dos monedas distintas de tu caja e ingresá el monto que entrega el cliente.</p>
 {% if cotizacion %}
 <h2>Confirmar operación</h2>
+<p>Cliente: <strong>{{ cotizacion.cliente.nombre_razon_social }}</strong></p>
 <p>Entran a caja: <strong>{{ cotizacion.monto }} {{ cotizacion.recibida.codigo }}</strong></p>
 <p>Salen de caja: <strong>{{ cotizacion.resultado }} {{ cotizacion.entregada.codigo }}</strong></p>
 {% if cotizacion.tipo == 'cruce' %}

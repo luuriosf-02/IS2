@@ -1,4 +1,5 @@
 from functools import wraps
+import logging
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -8,6 +9,9 @@ from django.views.decorators.http import require_http_methods
 from . import services
 from .models import Caja, MovimientoCaja
 from .forms import ConteoForm, CierreForm, MovimientoForm, AnulacionForm, AperturaForm, CambioForm, ConfirmarCambioForm
+from apps.facturacion import services as facturacion_services
+
+logger = logging.getLogger(__name__)
 
 
 def cajero_required(view):
@@ -61,7 +65,19 @@ def detalle(request, pk):
     estado = request.GET.get('estado', '')
     if estado in ('vigente', 'anulado'):
         movimientos = movimientos.filter(anulado_en__isnull=estado == 'vigente')
-    return render(request, 'cajas/detalle.html', {'caja': caja, 'saldos': caja.saldos.select_related('moneda'), 'pagina': Paginator(movimientos, 25).get_page(request.GET.get('page')), 'filtro_moneda': moneda, 'filtro_tipo': tipo, 'filtro_estado': estado, 'puede_operar_esta_caja': caja.cajero_id == request.user.pk, 'cambios': caja.cambios.select_related('moneda_recibida', 'moneda_entregada'), 'conteos_iniciales': caja.conteos_iniciales.prefetch_related('detalles__moneda')})
+    cambios = list(caja.cambios.select_related('cliente', 'moneda_recibida', 'moneda_entregada').prefetch_related('documentos_electronicos'))
+    for cambio in cambios:
+        cambio.factura = next(
+            (documento for documento in cambio.documentos_electronicos.all()
+             if documento.tipo_documento == 'factura'),
+            None,
+        )
+        if cambio.factura is not None:
+            cambio.factura.estado_sifen = facturacion_services.consultar_estado_sifen(
+                cambio.factura.cdc
+            )
+            facturacion_services.notificar_aprobacion_sifen(cambio.factura)
+    return render(request, 'cajas/detalle.html', {'caja': caja, 'saldos': caja.saldos.select_related('moneda'), 'pagina': Paginator(movimientos, 25).get_page(request.GET.get('page')), 'filtro_moneda': moneda, 'filtro_tipo': tipo, 'filtro_estado': estado, 'puede_operar_esta_caja': caja.cajero_id == request.user.pk, 'cambios': cambios, 'conteos_iniciales': caja.conteos_iniciales.prefetch_related('detalles__moneda')})
 
 
 @cajero_required
@@ -141,7 +157,19 @@ def cambio(request, pk):
                 messages.error(request, ' '.join(error.messages))
                 return redirect('cajas:cambio', pk=pk)
             else:
-                messages.success(request, f'Cambio #{resultado.pk} registrado. Se actualizaron ambas monedas.')
+                if resultado.tipo_tasa == 'cruce':
+                    messages.warning(request, f'Cambio #{resultado.pk} registrado. La facturación de cruces entre divisas está pendiente.')
+                    return redirect('cajas:detalle', pk=pk)
+                try:
+                    factura = facturacion_services.emitir_factura_cambio(resultado)
+                except Exception:
+                    logger.exception('No se pudo emitir la factura del cambio de caja %s', resultado.pk)
+                    messages.warning(request, f'Cambio #{resultado.pk} registrado, pero no se pudo emitir la factura electrónica.')
+                else:
+                    if factura.estado == 'emitida':
+                        messages.success(request, f'Cambio #{resultado.pk} registrado. Factura {factura.numero_documento} solicitada a SIFEN (CDC {factura.cdc}).')
+                    else:
+                        messages.warning(request, f'Cambio #{resultado.pk} registrado. La factura está en estado {factura.get_estado_display()}.')
                 return redirect('cajas:detalle', pk=pk)
         form = CambioForm(caja=caja)
         form.add_error(None, 'Confirmación inválida. Volvé a calcular.')
@@ -149,10 +177,11 @@ def cambio(request, pk):
         d = form.cleaned_data
         try:
             cotizacion, token = services.preparar_cambio(request.user, pk,
-                d['moneda_recibida'].pk, d['moneda_entregada'].pk, d['monto'], d['clave'], d['referencia'])
+                d['moneda_recibida'].pk, d['moneda_entregada'].pk, d['monto'], d['clave'], d['referencia'], d['cliente'].pk)
         except ValidationError as error:
             form.add_error(None, error)
         else:
+            cotizacion['cliente'] = d['cliente']
             return render(request, 'cajas/cambio.html', {'caja': caja, 'cotizacion': cotizacion,
                 'confirmacion': ConfirmarCambioForm(initial={'cotizacion': token})})
     return render(request, 'cajas/cambio.html', {'caja': caja, 'form': form})

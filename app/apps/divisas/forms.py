@@ -12,8 +12,8 @@ class MonedaForm(forms.ModelForm):
         model = Moneda
         fields = ['codigo', 'nombre', 'simbolo', 'activa']
         widgets = {
-            'codigo': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'USD'}),
-            'nombre': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Dólar Estadounidense'}),
+            'codigo': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'COD'}),
+            'nombre': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Divisa'}),
             'simbolo': forms.TextInput(attrs={'class': 'form-control', 'placeholder': '$'}),
             'activa': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
@@ -59,10 +59,12 @@ class CotizacionInicialForm(forms.ModelForm):
 
 class TasaCambioForm(CotizacionInicialForm):
     class Meta(CotizacionInicialForm.Meta):
-        fields = ['moneda', *CotizacionInicialForm.Meta.fields]
+        fields = ['moneda', *CotizacionInicialForm.Meta.fields, 'tasa_referencia']
+        field_classes = {**CotizacionInicialForm.Meta.field_classes, 'tasa_referencia': DecimalLocalizadoField}
         widgets = {'moneda': forms.Select(attrs={'class': 'form-select'})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['tasa_referencia'].widget.attrs['class'] = 'form-control'
         if self.instance.pk:
             self.fields['moneda'].disabled = True

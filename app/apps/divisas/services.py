@@ -19,7 +19,7 @@ def guardar_version(tasa, usuario, version_esperada=None):
     )
     if version_esperada is not None and not cambio_aplicado and all(
         getattr(tasa, campo) == getattr(vigente, campo)
-        for campo in ('tasa_base_compra', 'tasa_base_venta', 'margen_compra', 'margen_venta')
+        for campo in ('tasa_base_compra', 'tasa_base_venta', 'margen_compra', 'margen_venta', 'tasa_referencia')
     ):
         return False
 

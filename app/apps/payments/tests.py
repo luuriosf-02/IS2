@@ -216,6 +216,7 @@ class MedioPagoViewsTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Visa")
         self.assertContains(response, "4785")
+        self.assertNotContains(response, "Fuera de Stripe")
         self.assertNotContains(response, "Editar")
 
     @patch("apps.stripe.services.stripe.PaymentMethod.list")
@@ -238,9 +239,9 @@ class MedioPagoViewsTest(TestCase):
             },
             "billing_details": {"name": "Juan Pérez"},
         }
-        listar_payment_methods.return_value.auto_paging_iter.return_value = [
-            payment_method
-        ]
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [payment_method]
+        listar_payment_methods.return_value = todos_los_metodos
 
         response = self.client.get(reverse("payments:lista"))
 
@@ -248,13 +249,136 @@ class MedioPagoViewsTest(TestCase):
         self.assertContains(response, "4242")
         listar_payment_methods.assert_called_once_with(
             customer="cus_cliente_test",
-            type="card",
             limit=100,
         )
         self.assertTrue(
             MedioPago.objects.filter(
                 cliente=self.cliente,
                 stripe_payment_method_id="pm_stripe_list_4242",
+            ).exists()
+        )
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_lista_muestra_cuenta_bancaria_sincronizada(self, listar_payment_methods):
+        ClienteStripeCustomer.objects.create(
+            cliente=self.cliente,
+            stripe_customer_id="cus_cliente_test",
+        )
+        bank_payment_method = Mock(id="pm_bank_list_6789")
+        bank_payment_method.to_dict.return_value = {
+            "id": "pm_bank_list_6789",
+            "us_bank_account": {"bank_name": "Test Bank", "last4": "6789"},
+            "billing_details": {"name": "Juan Pérez"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [bank_payment_method]
+        listar_payment_methods.return_value = todos_los_metodos
+
+        response = self.client.get(reverse("payments:lista"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cuenta bancaria")
+        self.assertContains(response, "Transferencia bancaria")
+        self.assertContains(response, "Test Bank **** 6789")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                tipo="BANCO",
+                stripe_payment_method_id="pm_bank_list_6789",
+            ).exists()
+        )
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_lista_muestra_link_payment_method(self, listar_payment_methods):
+        ClienteStripeCustomer.objects.create(
+            cliente=self.cliente,
+            stripe_customer_id="cus_cliente_test",
+        )
+        link_payment_method = Mock(id="pm_link_test")
+        link_payment_method.to_dict.return_value = {
+            "id": "pm_link_test",
+            "type": "link",
+            "link": {},
+            "billing_details": {"name": "Juan Pérez"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [link_payment_method]
+        listar_payment_methods.return_value = todos_los_metodos
+
+        response = self.client.get(reverse("payments:lista"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Stripe Link")
+        self.assertContains(response, "Billetera de Stripe")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                stripe_payment_method_id="pm_link_test",
+                tipo="LINK",
+            ).exists()
+        )
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_lista_muestra_link_con_tarjeta_enmascarada(self, listar_payment_methods):
+        ClienteStripeCustomer.objects.create(
+            cliente=self.cliente,
+            stripe_customer_id="cus_cliente_test",
+        )
+        link_card = Mock(id="pm_link_card_test")
+        link_card.to_dict.return_value = {
+            "id": "pm_link_card_test",
+            "type": "card",
+            "card": {
+                "brand": "visa",
+                "last4": "4242",
+                "wallet": {"type": "link", "link": {}},
+            },
+            "billing_details": {"name": "Juan Pérez"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [link_card]
+        listar_payment_methods.return_value = todos_los_metodos
+
+        response = self.client.get(reverse("payments:lista"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Link · Visa")
+        self.assertContains(response, "4242")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                stripe_payment_method_id="pm_link_card_test",
+                tipo="LINK",
+            ).exists()
+        )
+
+    @patch("apps.stripe.services.stripe.PaymentMethod.list")
+    def test_lista_muestra_pay_by_bank_sin_last4(self, listar_payment_methods):
+        ClienteStripeCustomer.objects.create(
+            cliente=self.cliente,
+            stripe_customer_id="cus_cliente_test",
+        )
+        bank_payment_method = Mock(id="pm_pay_by_bank")
+        bank_payment_method.to_dict.return_value = {
+            "id": "pm_pay_by_bank",
+            "type": "pay_by_bank",
+            "pay_by_bank": {},
+            "billing_details": {"name": "Juan Pérez"},
+        }
+        todos_los_metodos = Mock()
+        todos_los_metodos.auto_paging_iter.return_value = [bank_payment_method]
+        listar_payment_methods.return_value = todos_los_metodos
+
+        response = self.client.get(reverse("payments:lista"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Transferencia bancaria")
+        self.assertContains(response, "Pago por banco")
+        self.assertTrue(
+            MedioPago.objects.filter(
+                cliente=self.cliente,
+                stripe_payment_method_id="pm_pay_by_bank",
+                tipo="BANCO",
             ).exists()
         )
 
@@ -272,6 +396,24 @@ class MedioPagoViewsTest(TestCase):
             reverse("stripe:create_checkout_session")
         )
 
+        crear_sesion.assert_called_once_with(
+            mode="setup",
+            currency="usd",
+            customer="cus_cliente_test",
+            payment_method_options={
+                "us_bank_account": {
+                    "financial_connections": {
+                        "permissions": ["payment_method"],
+                    },
+                },
+            },
+            success_url=response.wsgi_request.build_absolute_uri(
+                reverse("payments:lista")
+            ),
+            cancel_url=response.wsgi_request.build_absolute_uri(
+                reverse("payments:lista")
+            ),
+        )
         self.assertEqual(response.status_code, 303)
         self.assertEqual(
             response["Location"],
@@ -281,17 +423,6 @@ class MedioPagoViewsTest(TestCase):
             name=self.cliente.nombre_razon_social,
             email=self.usuario.email,
             metadata={"cliente_id": str(self.cliente.pk)},
-        )
-        crear_sesion.assert_called_once_with(
-            mode="setup",
-            currency="usd",
-            customer="cus_cliente_test",
-            success_url=response.wsgi_request.build_absolute_uri(
-                reverse("payments:lista")
-            ),
-            cancel_url=response.wsgi_request.build_absolute_uri(
-                reverse("payments:lista")
-            ),
         )
         stripe_customer = ClienteStripeCustomer.objects.get(cliente=self.cliente)
         self.assertEqual(stripe_customer.stripe_customer_id, "cus_cliente_test")
@@ -322,6 +453,13 @@ class MedioPagoViewsTest(TestCase):
             mode="setup",
             currency="usd",
             customer="cus_cliente_existente",
+            payment_method_options={
+                "us_bank_account": {
+                    "financial_connections": {
+                        "permissions": ["payment_method"],
+                    },
+                },
+            },
             success_url=response.wsgi_request.build_absolute_uri(
                 reverse("payments:lista")
             ),
@@ -390,6 +528,41 @@ class MedioPagoViewsTest(TestCase):
         )
         self.assertEqual(medio_pago.cliente, self.cliente)
         self.assertEqual(medio_pago.ultimos_cuatro, "4242")
+
+    @patch("apps.stripe.views.stripe.PaymentMethod.retrieve")
+    @patch("apps.stripe.views.stripe.Webhook.construct_event")
+    def test_webhook_guarda_cuenta_bancaria_de_stripe(
+        self,
+        construct_event,
+        retrieve_payment_method,
+    ):
+        ClienteStripeCustomer.objects.create(
+            cliente=self.cliente,
+            stripe_customer_id="cus_cliente_test",
+        )
+        construct_event.return_value = {
+            "type": "setup_intent.succeeded",
+            "data": {"object": {"customer": "cus_cliente_test", "payment_method": "pm_bank_test"}},
+        }
+        payment_method = Mock(id="pm_bank_test")
+        payment_method.to_dict.return_value = {
+            "id": "pm_bank_test",
+            "us_bank_account": {"bank_name": "Test Bank", "last4": "6789"},
+            "billing_details": {"name": "Juan Pérez"},
+        }
+        retrieve_payment_method.return_value = payment_method
+
+        response = self.client.post(
+            reverse("stripe:stripe_webhook"),
+            data=b"{}",
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        medio_pago = MedioPago.objects.get(stripe_payment_method_id="pm_bank_test")
+        self.assertEqual(medio_pago.tipo, "BANCO")
+        self.assertEqual(medio_pago.ultimos_cuatro, "6789")
+        self.assertIsNone(medio_pago.mes_vencimiento)
 
     def test_no_hay_ruta_para_editar_medio_de_pago(self):
         response = self.client.get(

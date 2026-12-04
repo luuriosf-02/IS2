@@ -5,6 +5,7 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from apps.clientes.models import Cliente
 from apps.divisas.models import Moneda, TasaCambio
 from .models import Caja, SaldoCaja, MovimientoCaja, CambioCaja, ConteoInicial, DetalleConteoInicial
 
@@ -172,14 +173,14 @@ def cerrar_caja(user, caja_id, montos, observacion=''):
 
 def tasa_vigente(moneda, tipo):
     if moneda.codigo == 'PYG':
-        return Decimal(1), None
+        return Decimal(1), None, None
     cotizacion = TasaCambio.objects.filter(moneda=moneda).order_by('-fecha_actualizacion', '-pk').first()
     if cotizacion is None:
         raise ValidationError(f'{moneda.codigo} no tiene una tasa configurada.')
     tasa = getattr(cotizacion, 'tasa_' + tipo)
     if not tasa.is_finite() or tasa <= 0:
         raise ValidationError(f'La tasa de {tipo} de {moneda.codigo} debe ser mayor que cero.')
-    return tasa, getattr(cotizacion, 'tasa_base_' + tipo)
+    return tasa, getattr(cotizacion, 'tasa_base_' + tipo), cotizacion.tasa_referencia
 
 
 def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
@@ -188,13 +189,16 @@ def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
     if len(monedas) != 2 or moneda_recibida_id not in monedas or moneda_entregada_id not in monedas:
         raise ValidationError('Seleccioná dos monedas activas diferentes.')
     recibida, entregada = monedas[moneda_recibida_id], monedas[moneda_entregada_id]
-    compra, base_compra = tasa_vigente(recibida, 'compra')
-    venta, base_venta = tasa_vigente(entregada, 'venta')
+    compra, base_compra, referencia_compra = tasa_vigente(recibida, 'compra')
+    venta, base_venta, referencia_venta = tasa_vigente(entregada, 'venta')
     tasa_venta_cruzada = None
+    tasa_referencia = None
     if recibida.codigo == 'PYG':
         tasa, tipo = venta, 'venta'
+        tasa_referencia = referencia_venta
     elif entregada.codigo == 'PYG':
         tasa, tipo = compra, 'compra'
+        tasa_referencia = referencia_compra
     else:
         tasa, tipo = compra, 'cruce'
         tasa_venta_cruzada = venta
@@ -207,10 +211,11 @@ def cotizar_cambio(moneda_recibida_id, moneda_entregada_id, monto):
         'resultado': resultado, 'tasa': tasa, 'tipo': tipo,
         'tasa_venta_cruzada': tasa_venta_cruzada,
         'tasa_base_compra': base_compra, 'tasa_base_venta': base_venta,
+        'tasa_referencia': tasa_referencia,
     }
 
 
-def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, referencia=''):
+def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, referencia='', cliente_id=None):
     autorizar(user)
     caja = Caja.objects.filter(pk=caja_id, cajero=user, cierre__isnull=True).first()
     if caja is None or not caja.habilitada:
@@ -218,15 +223,18 @@ def preparar_cambio(user, caja_id, recibida_id, entregada_id, monto, clave, refe
     c = cotizar_cambio(recibida_id, entregada_id, monto)
     if caja.saldos.filter(moneda_id__in=[recibida_id, entregada_id]).count() != 2:
         raise ValidationError('Ambas monedas deben estar incluidas en la apertura de caja.')
+    if cliente_id is not None and not Cliente.objects.filter(pk=cliente_id, activo=True).exists():
+        raise ValidationError('Seleccioná un cliente activo para facturar el cambio.')
     payload = {
         'usuario': user.pk, 'caja': caja_id, 'recibida': recibida_id,
         'entregada': entregada_id, 'monto': str(c['monto']),
         'resultado': str(c['resultado']), 'tasa': str(c['tasa']),
         'tipo': c['tipo'], 'clave': str(clave), 'referencia': referencia.strip(),
+        'cliente': cliente_id,
     }
     if c['tasa_venta_cruzada'] is not None:
         payload['tasa_venta_cruzada'] = str(c['tasa_venta_cruzada'])
-    for campo in ('tasa_base_compra', 'tasa_base_venta'):
+    for campo in ('tasa_base_compra', 'tasa_base_venta', 'tasa_referencia'):
         if c[campo] is not None:
             payload[campo] = str(c[campo])
     return c, signing.dumps(payload, salt=SALT_CAMBIO)
@@ -244,27 +252,34 @@ def confirmar_cambio(user, caja_id, token):
     venta_cruzada = Decimal(d['tasa_venta_cruzada']) if 'tasa_venta_cruzada' in d else None
     base_compra = Decimal(d['tasa_base_compra']) if 'tasa_base_compra' in d else None
     base_venta = Decimal(d['tasa_base_venta']) if 'tasa_base_venta' in d else None
+    referencia_tasa = Decimal(d['tasa_referencia']) if 'tasa_referencia' in d else None
     anterior = CambioCaja.objects.filter(clave=d['clave']).first()
     if anterior:
         if (anterior.caja_id, anterior.moneda_recibida_id, anterior.moneda_entregada_id,
             anterior.monto_recibido, anterior.monto_entregado, anterior.tasa,
             anterior.tipo_tasa, anterior.referencia, anterior.tasa_venta_cruzada,
-            anterior.tasa_base_compra, anterior.tasa_base_venta) != (
+            anterior.tasa_base_compra, anterior.tasa_base_venta, anterior.cliente_id, anterior.tasa_referencia) != (
             caja_id, d['recibida'], d['entregada'], Decimal(d['monto']),
             Decimal(d['resultado']), Decimal(d['tasa']), d['tipo'], d['referencia'],
-            venta_cruzada, base_compra, base_venta):
+            venta_cruzada, base_compra, base_venta, d.get('cliente'), referencia_tasa):
             raise ValidationError('La solicitud ya se utilizó para otro cambio.')
         return anterior
     c = cotizar_cambio(d['recibida'], d['entregada'], d['monto'])
     if (c['tasa'], c['tasa_venta_cruzada'], c['resultado'], c['tipo'],
-        c['tasa_base_compra'], c['tasa_base_venta']) != (
-        Decimal(d['tasa']), venta_cruzada, Decimal(d['resultado']), d['tipo'], base_compra, base_venta
+        c['tasa_base_compra'], c['tasa_base_venta'], c['tasa_referencia']) != (
+        Decimal(d['tasa']), venta_cruzada, Decimal(d['resultado']), d['tipo'], base_compra, base_venta, referencia_tasa
     ):
         raise ValidationError('La tasa cambió. Volvé a calcular antes de confirmar.')
     saldos = {s.moneda_id: s for s in SaldoCaja.objects.select_for_update().filter(
         caja=caja, moneda_id__in=[d['recibida'], d['entregada']]).order_by('moneda_id')}
     if len(saldos) != 2:
         raise ValidationError('Ambas monedas deben estar incluidas en la apertura de caja.')
+    cliente_id = d.get('cliente')
+    cliente = None
+    if cliente_id is not None:
+        cliente = Cliente.objects.filter(pk=cliente_id, activo=True).first()
+        if cliente is None:
+            raise ValidationError('El cliente seleccionado ya no está activo. Volvé a calcular el cambio.')
     entrada, salida = saldos[d['recibida']], saldos[d['entregada']]
     if salida.actual < c['resultado']:
         raise ValidationError('No hay suficiente efectivo en la moneda que debés entregar.')
@@ -273,10 +288,11 @@ def confirmar_cambio(user, caja_id, token):
     entrada.save(update_fields=['actual'])
     salida.save(update_fields=['actual'])
     cambio = CambioCaja.objects.create(
-        caja=caja, moneda_recibida=c['recibida'], moneda_entregada=c['entregada'],
+        caja=caja, cliente=cliente, moneda_recibida=c['recibida'], moneda_entregada=c['entregada'],
         monto_recibido=c['monto'], monto_entregado=c['resultado'], tasa=c['tasa'],
         tasa_venta_cruzada=c['tasa_venta_cruzada'], tipo_tasa=c['tipo'],
         tasa_base_compra=base_compra, tasa_base_venta=base_venta,
+        tasa_referencia=referencia_tasa,
         clave=d['clave'], referencia=d['referencia'], creado_por=user)
     for moneda, tipo, monto in [(c['recibida'], 'ingreso', c['monto']), (c['entregada'], 'egreso', c['resultado'])]:
         MovimientoCaja.objects.create(caja=caja, cambio=cambio, moneda=moneda, tipo=tipo,

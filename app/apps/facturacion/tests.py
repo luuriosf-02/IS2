@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.clientes.models import Cliente
+from apps.cajas.models import Caja, CambioCaja
 from apps.divisas.models import Moneda
 from apps.payments.models import MedioPago
 from apps.stripe.services import refund_transaction
@@ -189,6 +190,86 @@ class FacturaSeguraServiceTests(SimpleTestCase):
             services.generar_de({})
         post.assert_not_called()
 
+    @patch("apps.facturacion.services.get_estado_sifen")
+    def test_consultar_estado_sifen_devuelve_estado_legible(self, get_state):
+        get_state.return_value = {
+            "code": 0,
+            "results": [{"estado_sifen": "Aprobado", "estado_can": "", "estado_inu": ""}],
+        }
+
+        self.assertEqual(services.consultar_estado_sifen("cdc-1"), "Aprobado")
+
+    @patch("apps.facturacion.services.send_mail", return_value=1)
+    @patch("apps.facturacion.services.consultar_estado_sifen", return_value="Aprobado")
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend")
+    def test_notifica_aprobacion_con_links_kude_xml(self, consultar, send_mail):
+        cliente = SimpleNamespace(
+            nombre_razon_social="Cliente prueba",
+            email="cliente@example.test",
+            creado_por_id=None,
+            creado_por=None,
+            pk=999,
+        )
+        transaccion = SimpleNamespace(cliente=cliente)
+        factura = SimpleNamespace(
+            pk=12,
+            cdc="1" * 44,
+            estado="emitida",
+            aprobacion_notificada=False,
+            numero_documento="0000292",
+            transaccion_id=1,
+            transaccion=transaccion,
+            cambio_caja=None,
+            save=Mock(),
+        )
+
+        with patch.object(
+            services.UserClientLink.objects,
+            "filter",
+            return_value=Mock(exclude=Mock(return_value=Mock(values_list=Mock(return_value=[])))),
+        ):
+            enviado = services.notificar_aprobacion_sifen(factura)
+
+        self.assertTrue(enviado)
+        self.assertIn("kude", send_mail.call_args.kwargs["message"])
+        self.assertIn("xml", send_mail.call_args.kwargs["message"])
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        EMAIL_HOST="",
+        EMAIL_HOST_USER="",
+        EMAIL_HOST_PASSWORD="",
+    )
+    @patch("apps.facturacion.services.send_mail")
+    @patch("apps.facturacion.services.consultar_estado_sifen", return_value="Aprobado")
+    def test_correo_smtp_incompleto_se_omite(self, consultar, send_mail):
+        cliente = SimpleNamespace(
+            nombre_razon_social="Cliente prueba",
+            email="cliente@example.test",
+            creado_por_id=None,
+            creado_por=None,
+            pk=999,
+        )
+        factura = SimpleNamespace(
+            pk=12,
+            cdc="1" * 44,
+            estado="emitida",
+            aprobacion_notificada=False,
+            numero_documento="0000292",
+            transaccion_id=1,
+            transaccion=SimpleNamespace(cliente=cliente),
+            cambio_caja=None,
+        )
+        with patch.object(
+            services.UserClientLink.objects,
+            "filter",
+            return_value=Mock(exclude=Mock(return_value=Mock(values_list=Mock(return_value=[])))),
+        ):
+            enviado = services.notificar_aprobacion_sifen(factura)
+
+        self.assertFalse(enviado)
+        send_mail.assert_not_called()
+
 
 @override_settings(
     FS_D_NUM_TIM="80002247",
@@ -279,6 +360,100 @@ class ExchangeInvoicePayloadTests(SimpleTestCase):
         self.assertEqual(document["gPaConEIni"][0]["iForProPa"], "1")
         self.assertIn("COMPRA de 10 USD", document["gCamItem"][0]["dDesProSer"])
         self.assertIn("7100 PYG por USD", document["gCamItem"][0]["dDesProSer"])
+
+    def test_builds_bank_transfer_payment_without_card_fields(self):
+        client = SimpleNamespace(
+            email="cliente@example.test",
+            documento="12345678",
+            tipo_persona="FISICA",
+            es_contribuyente=False,
+            nombre_razon_social="Cliente de prueba",
+            creado_por=None,
+        )
+        transaction = SimpleNamespace(
+            estado="pagada",
+            medio_pago_id=3,
+            cliente=client,
+            medio_pago=SimpleNamespace(tipo="BANCO", marca="OTRA", ultimos_cuatro="1234"),
+            tipo_operacion="compra",
+            divisa=SimpleNamespace(codigo="USD"),
+            cantidad_divisa="10.00",
+            monto="71000.00",
+            referencia="GE-BANK-1",
+            pk=17,
+        )
+
+        document = services.build_exchange_invoice(transaction, 28)
+
+        payment = document["gPaConEIni"][0]
+        self.assertEqual(payment["iTiPago"], "5")
+        self.assertNotIn("iForProPa", payment)
+        self.assertNotIn("iDenTarj", payment)
+        self.assertIn("transferencia bancaria", document["gCamItem"][0]["dDesProSer"])
+
+    @override_settings(FS_I_FOR_PRO_PA="", FS_I_DEN_TARJ_OTRA="")
+    def test_builds_link_payment_as_bancario_without_card_fields(self):
+        client = SimpleNamespace(
+            email="cliente@example.test",
+            documento="12345678",
+            tipo_persona="FISICA",
+            es_contribuyente=False,
+            nombre_razon_social="Cliente de prueba",
+            creado_por=None,
+        )
+        transaction = SimpleNamespace(
+            estado="pagada",
+            medio_pago_id=3,
+            cliente=client,
+            medio_pago=SimpleNamespace(
+                tipo="LINK",
+                marca="OTRA",
+                ultimos_cuatro="",
+            ),
+            tipo_operacion="compra",
+            divisa=SimpleNamespace(codigo="USD"),
+            cantidad_divisa="10.00",
+            monto="71000.00",
+            referencia="GE-LINK-1",
+            pk=18,
+        )
+
+        document = services.build_exchange_invoice(transaction, 30)
+
+        payment = document["gPaConEIni"][0]
+        self.assertEqual(payment["iTiPago"], "16")
+        self.assertNotIn("iForProPa", payment)
+        self.assertNotIn("iDenTarj", payment)
+        self.assertIn("Stripe Link", document["gCamItem"][0]["dDesProSer"])
+
+    def test_builds_cash_exchange_invoice_for_counter_change(self):
+        client = SimpleNamespace(
+            email="cliente@example.test",
+            documento="12345678",
+            tipo_persona="FISICA",
+            es_contribuyente=False,
+            nombre_razon_social="Cliente de prueba",
+            creado_por=None,
+        )
+        cambio = SimpleNamespace(
+            anulado_en=None,
+            cliente=client,
+            moneda_recibida=SimpleNamespace(codigo="PYG"),
+            moneda_entregada=SimpleNamespace(codigo="USD"),
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tipo_tasa="venta",
+            referencia="CAJA-OP-1",
+            pk=7,
+        )
+
+        document = services.build_cash_exchange_invoice(cambio, 29)
+
+        payment = document["gPaConEIni"][0]
+        self.assertEqual(payment["iTiPago"], "1")
+        self.assertEqual(payment["dMonTiPag"], "800000")
+        self.assertEqual(document["iTipTra"], "1")
+        self.assertIn("CAJA-OP-1", document["gCamItem"][0]["dDesProSer"])
 
     def test_rejects_transaction_without_email_for_invoice_recipient(self):
         client = SimpleNamespace(
@@ -424,15 +599,15 @@ class ExchangeInvoicePayloadTests(SimpleTestCase):
 
 
 class DocumentNumberSequenceTests(TestCase):
-    def test_invoice_numbers_start_at_285_and_advance_independently(self):
+    def test_invoice_numbers_start_at_292_and_advance_independently(self):
         with transaction.atomic():
             first_invoice = services._reserve_document_number("factura")
             first_credit_note = services._reserve_document_number("nota_credito")
             second_invoice = services._reserve_document_number("factura")
 
-        self.assertEqual(first_invoice, "0000285")
-        self.assertEqual(second_invoice, "0000286")
-        self.assertEqual(first_credit_note, "0000097")
+        self.assertEqual(first_invoice, "0000292")
+        self.assertEqual(second_invoice, "0000293")
+        self.assertEqual(first_credit_note, "0000103")
 
     def test_sequences_stop_at_their_configured_upper_bounds(self):
         SecuenciaDocumento.objects.filter(tipo_documento="factura").update(
@@ -530,6 +705,104 @@ class IssueInvoiceLockingTests(TestCase):
         self.assertEqual(invoice.cdc, "1" * 44)
         calcular.assert_called_once_with({"iTiDE": "1"})
         generar.assert_called_once_with(documento_calculado)
+
+    def test_issue_invoice_for_cash_exchange_links_change_and_reaches_api(self):
+        user = get_user_model().objects.create_user(username="cash-invoice-test")
+        client = Cliente.objects.create(
+            nombre_razon_social="Cliente caja",
+            documento="12345678",
+            email="caja@example.test",
+            es_contribuyente=False,
+        )
+        pyg = Moneda.objects.get(codigo="PYG")
+        usd = Moneda.objects.create(codigo="USD", nombre="Dólar", simbolo="$")
+        caja = Caja.objects.create(cajero=user)
+        cambio = CambioCaja.objects.create(
+            caja=caja,
+            cliente=client,
+            moneda_recibida=pyg,
+            moneda_entregada=usd,
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tasa="8000.0000",
+            tipo_tasa="venta",
+            creado_por=user,
+        )
+
+        with (
+            patch("apps.facturacion.services._validate_emission_configuration"),
+            patch(
+                "apps.facturacion.services.build_cash_exchange_invoice",
+                return_value={"iTiDE": "1"},
+            ),
+            patch(
+                "apps.facturacion.services.calcular_de",
+                return_value={"code": 0, "results": [{"DE": {"iTiDE": "1"}}]},
+            ),
+            patch(
+                "apps.facturacion.services.generar_de",
+                return_value={"code": 0, "results": [{"CDC": "3" * 44}]},
+            ),
+        ):
+            invoice = services.emitir_factura_cambio(cambio)
+
+        self.assertEqual(invoice.cambio_caja, cambio)
+        self.assertIsNone(invoice.transaccion_id)
+        self.assertEqual(invoice.cdc, "3" * 44)
+
+    def test_failed_cash_invoice_can_be_retried_with_next_number(self):
+        user = get_user_model().objects.create_user(username="retry-cash-invoice")
+        client = Cliente.objects.create(
+            nombre_razon_social="Cliente reintento",
+            documento="87654321",
+            email="reintento@example.test",
+            es_contribuyente=False,
+        )
+        pyg = Moneda.objects.get(codigo="PYG")
+        usd = Moneda.objects.create(codigo="USD", nombre="Dólar", simbolo="$")
+        caja = Caja.objects.create(cajero=user)
+        cambio = CambioCaja.objects.create(
+            caja=caja,
+            cliente=client,
+            moneda_recibida=pyg,
+            moneda_entregada=usd,
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tasa="8000.0000",
+            tipo_tasa="venta",
+            creado_por=user,
+        )
+        FacturaElectronica.objects.create(
+            cambio_caja=cambio,
+            tipo_documento="factura",
+            numero_documento="0000292",
+            estado=FacturaElectronica.ESTADO_ERROR,
+            error="NUMDOC_APROBADO",
+        )
+
+        SecuenciaDocumento.objects.filter(tipo_documento="factura").update(
+            siguiente_numero=293
+        )
+
+        with (
+            patch("apps.facturacion.services._validate_emission_configuration"),
+            patch(
+                "apps.facturacion.services.build_cash_exchange_invoice",
+                return_value={"iTiDE": "1"},
+            ),
+            patch(
+                "apps.facturacion.services.calcular_de",
+                return_value={"code": 0, "results": [{"DE": {"iTiDE": "1"}}]},
+            ),
+            patch(
+                "apps.facturacion.services.generar_de",
+                return_value={"code": 0, "results": [{"CDC": "4" * 44}]},
+            ),
+        ):
+            invoice = services.emitir_factura_cambio(cambio)
+
+        self.assertEqual(invoice.estado, FacturaElectronica.ESTADO_EMITIDA)
+        self.assertEqual(invoice.numero_documento, "0000293")
 
 
 class ElectronicDocumentDownloadTests(TestCase):
@@ -1031,3 +1304,46 @@ class CreditNoteRefundRequestTests(TestCase):
 
         with self.assertRaisesRegex(ValueError, "no se puede cambiar"):
             refund_transaction(self.transaction, "Otro motivo")
+
+    @override_settings(FS_D_RUC_EM="80002247")
+    @patch("apps.facturacion.views.services.dwn_kude")
+    @patch("apps.facturacion.views.services.dwn_xml")
+    @patch("apps.facturacion.views.services.get_estado_sifen")
+    def test_client_can_download_cash_exchange_invoice(self, get_state, download_xml, download_kude):
+        caja = Caja.objects.create(cajero=self.user)
+        cambio = CambioCaja.objects.create(
+            caja=caja,
+            cliente=self.client_record,
+            moneda_recibida=self.pyg,
+            moneda_entregada=self.usd,
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tasa="8000.0000",
+            tipo_tasa="venta",
+            creado_por=self.user,
+        )
+        factura_caja = FacturaElectronica.objects.create(
+            cambio_caja=cambio,
+            tipo_documento=FacturaElectronica.TIPO_FACTURA,
+            numero_documento="0000292",
+            cdc="9" * 44,
+            estado=FacturaElectronica.ESTADO_EMITIDA,
+        )
+        get_state.return_value = {
+            "code": 0,
+            "results": [{"estado_sifen": "Aprobado", "estado_can": ""}],
+        }
+        download_kude.return_value = b"%PDF-caja"
+        download_xml.return_value = b"<xml-caja/>"
+
+        kude_response = self.client.get(
+            reverse("facturacion:descargar", args=(factura_caja.pk, "kude"))
+        )
+        xml_response = self.client.get(
+            reverse("facturacion:descargar", args=(factura_caja.pk, "xml"))
+        )
+
+        self.assertEqual(kude_response.status_code, 200)
+        self.assertEqual(kude_response.content, b"%PDF-caja")
+        self.assertEqual(xml_response.status_code, 200)
+        self.assertEqual(xml_response.content, b"<xml-caja/>")
