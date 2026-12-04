@@ -1,0 +1,105 @@
+{% extends "layouts/base.html" %}
+{% load i18n static %}
+
+{% block title %}Evolución de tasas | Global Exchange{% endblock %}
+
+{% block content %}
+{% include "components/navbar.html" %}
+{% language "es-ar" %}
+<div class="main-container transaction-history-page">
+    <div class="page-back">
+        <a class="btn btn-outline" href="{% url 'home' %}">Volver al inicio</a>
+    </div>
+    <h1>Evolución de tasas</h1>
+    <section class="card transaction-history-section" aria-label="Filtros de evolución">
+        <form method="get">
+            {{ filtros.non_field_errors }}
+            <div class="form-grid">
+                {% for campo in filtros %}
+                    <div class="form-field">
+                        {{ campo.label_tag }}
+                        {{ campo }}
+                        {{ campo.errors }}
+                    </div>
+                {% endfor %}
+            </div>
+            <div class="inline-actions">
+                <button class="btn btn-primary" type="submit">Aplicar filtros</button>
+            </div>
+        </form>
+    </section>
+
+    {% if grafico.puntos %}
+        <section class="card transaction-history-section" aria-labelledby="evolucion-divisa">
+            <h2 id="evolucion-divisa">{{ moneda.nombre }} ({{ moneda.codigo }})</h2>
+            <p>Guaraníes por unidad de divisa, desde la perspectiva de la casa de cambio.</p>
+            <div data-evolucion-controles hidden>
+                <label><input type="checkbox" data-tasas-base> Mostrar tasas base</label>
+                <div class="inline-actions" aria-hidden="true">
+                    <span style="color: #6d28d9;">━ Compra</span>
+                    <span style="color: #08786d;">━ Venta</span>
+                    <span data-leyenda-base hidden>Las tasas base se muestran con líneas punteadas.</span>
+                </div>
+            </div>
+            <div style="position: relative; height: 300px; overflow: hidden;" data-evolucion-area hidden>
+                <canvas style="position: absolute; inset: 0; width: 100%; height: 100%;" aria-hidden="true"></canvas>
+            </div>
+            {% if anterior %}
+                <p>Al inicio del período regía la cotización del {{ anterior.fecha_actualizacion|date:"d/m/Y H:i" }}.
+                    Compra ₲{{ anterior.tasa_compra|floatformat:"-4g" }} · Venta ₲{{ anterior.tasa_venta|floatformat:"-4g" }}.</p>
+            {% endif %}
+        </section>
+        <section class="transaction-history-section" aria-labelledby="historial-tasas">
+            <h2 id="historial-tasas">Cotizaciones registradas en el período</h2>
+            {% if pagina.object_list %}
+                <div class="table-wrapper">
+                    <table class="links-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Fecha</th>
+                                <th scope="col">Compra</th>
+                                <th scope="col">Venta</th>
+                                <th scope="col">Base de compra</th>
+                                <th scope="col">Base de venta</th>
+                                <th scope="col">Actualizada por</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for tasa in pagina %}
+                                <tr>
+                                    <td>{{ tasa.fecha_actualizacion|date:"d/m/Y H:i" }}</td>
+                                    <td>{{ tasa.tasa_compra|floatformat:"-4g" }}</td>
+                                    <td>{{ tasa.tasa_venta|floatformat:"-4g" }}</td>
+                                    <td>{{ tasa.tasa_base_compra|floatformat:"-4g"|default:"—" }}</td>
+                                    <td>{{ tasa.tasa_base_venta|floatformat:"-4g"|default:"—" }}</td>
+                                    <td>{{ tasa.usuario_modificador|default:"Sistema" }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if pagina.has_other_pages %}
+                    <nav class="inline-actions" aria-label="Páginas de cotizaciones">
+                        {% if pagina.has_previous %}
+                            <a href="?{{ parametros }}&amp;page={{ pagina.previous_page_number }}#historial-tasas">Anterior</a>
+                        {% endif %}
+                        <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+                        {% if pagina.has_next %}
+                            <a href="?{{ parametros }}&amp;page={{ pagina.next_page_number }}#historial-tasas">Siguiente</a>
+                        {% endif %}
+                    </nav>
+                {% endif %}
+            {% else %}
+                <p>La cotización se mantuvo durante todo el período.</p>
+            {% endif %}
+        </section>
+        {{ grafico|json_script:"evolucion-tasas-datos" }}
+        <script src="{% static 'divisas/evolucion_tasas.js' %}" defer></script>
+    {% elif moneda %}
+        <p>No hay cotizaciones para esta divisa en el período seleccionado.</p>
+    {% elif not filtros.is_bound %}
+        <p>Cuando se registre una divisa, vas a poder consultar sus cotizaciones acá.</p>
+    {% endif %}
+</div>
+{% endlanguage %}
+{% endblock %}

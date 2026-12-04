@@ -5,6 +5,9 @@
 <div class="main-container">
     <div class="page-back">
         <a href="{% url 'home' %}" class="btn btn-outline">Volver al Inicio</a>
+        {% if puede_ver_reportes %}
+            <a href="{% url 'evolucion_tasas' %}" class="btn btn-outline">Ver evolución de tasas</a>
+        {% endif %}
     </div>
 
     {% include 'components/section-title.html' with title='Gestión de Tasas y Divisas' description='Panel de administración exclusivo para Analistas Cambiarios.' %}
@@ -91,7 +94,7 @@
     </div>
 
     <div class="card" style="margin-top: 2rem;">
-        <h3 class="card-title">Cotizaciones Vigentes del Día</h3>
+        <h3 class="card-title">Historial de cotizaciones</h3>
         <div class="table-wrapper">
             <table class="links-table">
                 <thead>
@@ -101,6 +104,7 @@
                         <th>Venta</th>
                         <th>Última Actualización</th>
                         <th>Modificado Por</th>
+                        <th>Estado</th>
                         <th>Acciones</th>
                     </tr>
                 </thead>
@@ -113,9 +117,12 @@
                             <td class="price-negative">{{ t.tasa_venta|floatformat:"-2" }}</td>
                             <td>{{ t.fecha_actualizacion|date:"H:i - d/m/Y" }}</td>
                             <td>{{ t.usuario_modificador|default:"Sistema" }}</td>
+                            <td>{% if t.pk == t.vigente_pk %}Vigente{% else %}Anterior{% endif %}</td>
                             <td>
                                 <div class="inline-actions compact-actions">
-                                    <a href="?edit_tasa_id={{ t.id }}" class="btn btn-neutral btn-sm">Editar</a>
+                                    {% if t.pk == t.vigente_pk %}
+                                        <a href="?edit_tasa_id={{ t.id }}" class="btn btn-neutral btn-sm">Actualizar</a>
+                                    {% endif %}
                                     <form method="POST" action="{% url 'gestion_divisas' %}">
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="eliminar_tasa">
@@ -128,7 +135,7 @@
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="6" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
+                            <td colspan="7" class="links-empty">No hay cotizaciones cargadas aún. Usa el formulario de arriba para agregar una.</td>
                         </tr>
                     {% endif %}
                 </tbody>

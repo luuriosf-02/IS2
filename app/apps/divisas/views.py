@@ -1,22 +1,17 @@
+from decimal import Decimal
+
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from .forms import CotizacionInicialForm, MonedaForm, TasaCambioForm
 from .models import TasaCambio, Moneda, Notificacion
+from .services import guardar_version
 from apps.transacciones.models import Transaccion
-
-
-def _cancelar_transacciones_pendientes(moneda):
-    Transaccion.objects.filter(
-        divisa=moneda,
-        estado=Transaccion.ESTADO_PENDIENTE,
-    ).update(
-        estado=Transaccion.ESTADO_CANCELADA,
-        fecha_finalizacion=timezone.now(),
-    )
+from apps.transacciones.permissions import puede_ver_reportes
 
 
 @login_required
@@ -32,7 +27,10 @@ def gestion_divisas_view(request):
         return render(request, '403.html', status=403)
 
     monedas = Moneda.objects.order_by('codigo')
-    tasas = TasaCambio.objects.select_related('moneda').order_by('-fecha_actualizacion')
+    ultima_tasa = TasaCambio.objects.filter(moneda_id=OuterRef('moneda_id')).order_by('-fecha_actualizacion', '-pk')
+    tasas = TasaCambio.objects.select_related('moneda', 'usuario_modificador').annotate(
+        vigente_pk=Subquery(ultima_tasa.values('pk')[:1]),
+    ).order_by('-fecha_actualizacion', '-pk')
     tasa_en_edicion = None
     moneda_form = MonedaForm()
     cotizacion_inicial_form = CotizacionInicialForm(prefix='inicial')
@@ -58,35 +56,23 @@ def gestion_divisas_view(request):
         elif action == 'crear_tasa':
             tasa_form = TasaCambioForm(request.POST)
             if tasa_form.is_valid():
-                tasa = tasa_form.save(commit=False)
-                tasa_anterior = TasaCambio.objects.filter(
-                    moneda=tasa.moneda
-                ).first()
-                tasa.usuario_modificador = request.user
-                tasa.save()
-                if tasa_anterior and (
-                    tasa.tasa_compra != tasa_anterior.tasa_compra
-                    or tasa.tasa_venta != tasa_anterior.tasa_venta
-                ):
-                    _cancelar_transacciones_pendientes(tasa.moneda)
+                guardar_version(tasa_form.save(commit=False), request.user)
                 messages.success(request, 'Tasa de cambio creada correctamente.')
                 return redirect('gestion_divisas')
         elif action == 'editar_tasa':
             tasa_id = request.POST.get('tasa_id')
             tasa = get_object_or_404(TasaCambio, pk=tasa_id)
-            tasas_anteriores = (tasa.tasa_compra, tasa.tasa_venta)
             tasa_form = TasaCambioForm(request.POST, instance=tasa)
             if tasa_form.is_valid():
-                tasa_actualizada = tasa_form.save(commit=False)
-                tasa_actualizada.usuario_modificador = request.user
-                tasa_actualizada.save()
-                tasas_actuales = (
-                    tasa_actualizada.tasa_compra,
-                    tasa_actualizada.tasa_venta,
+                guardada = guardar_version(
+                    tasa_form.save(commit=False), request.user, version_esperada=tasa.pk,
                 )
-                if tasas_actuales != tasas_anteriores:
-                    _cancelar_transacciones_pendientes(tasa_actualizada.moneda)
-                messages.success(request, 'Tasa de cambio actualizada correctamente.')
+                if guardada is None:
+                    messages.error(request, 'Ya hay otra cotización vigente. Abrí esa versión para actualizarla.')
+                elif guardada:
+                    messages.success(request, 'Nueva versión de la cotización guardada.')
+                else:
+                    messages.info(request, 'La cotización sigue vigente con los mismos valores.')
                 return redirect('gestion_divisas')
             tasa_en_edicion = tasa
         elif action == 'eliminar_tasa':
@@ -106,20 +92,12 @@ def gestion_divisas_view(request):
                     codigo=codigo_moneda,
                     defaults={'nombre': codigo_moneda}
                 )
-                tasa_anterior = TasaCambio.objects.filter(
-                    moneda=instancia_moneda
-                ).first()
-                tasa_nueva = TasaCambio.objects.create(
+                tasa_nueva = TasaCambio(
                     moneda=instancia_moneda,
-                    tasa_compra=compra,
-                    tasa_venta=venta,
-                    usuario_modificador=request.user,
+                    tasa_compra=Decimal(compra),
+                    tasa_venta=Decimal(venta),
                 )
-                if tasa_anterior and (
-                    tasa_nueva.tasa_compra != tasa_anterior.tasa_compra
-                    or tasa_nueva.tasa_venta != tasa_anterior.tasa_venta
-                ):
-                    _cancelar_transacciones_pendientes(instancia_moneda)
+                guardar_version(tasa_nueva, request.user)
                 return redirect('gestion_divisas')
 
     edit_tasa_id = request.GET.get('edit_tasa_id')
@@ -139,6 +117,7 @@ def gestion_divisas_view(request):
             'cotizacion_inicial_form': cotizacion_inicial_form,
             'tasa_form': tasa_form,
             'tasa_en_edicion': tasa_en_edicion,
+            'puede_ver_reportes': puede_ver_reportes(request.user),
         },
     )
 

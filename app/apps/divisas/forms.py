@@ -61,3 +61,8 @@ class TasaCambioForm(CotizacionInicialForm):
     class Meta(CotizacionInicialForm.Meta):
         fields = ['moneda', *CotizacionInicialForm.Meta.fields]
         widgets = {'moneda': forms.Select(attrs={'class': 'form-select'})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields['moneda'].disabled = True

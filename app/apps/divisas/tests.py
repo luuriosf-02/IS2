@@ -96,8 +96,7 @@ class DivisasTestCase(TestCase):
         self.assertEqual(tasa.margen_venta, Decimal('100'))
         self.assertEqual(tasa.tasa_venta, Decimal('7400.5678'))
 
-    def test_editar_y_eliminar_tasa_desde_la_vista(self):
-        """La vista debe permitir modificar y borrar una tasa existente."""
+    def test_editar_crea_una_version_y_conserva_la_anterior(self):
         factory = RequestFactory()
         user = User.objects.create_user(
             username='analista_crud',
@@ -114,6 +113,7 @@ class DivisasTestCase(TestCase):
             tasa_venta=7100.00,
             usuario_modificador=user,
         )
+        fecha_original = tasa.fecha_actualizacion
         cliente = Cliente.objects.create(
             nombre_razon_social='Cliente de prueba',
             documento='divisas-transaccion-123',
@@ -174,8 +174,17 @@ class DivisasTestCase(TestCase):
 
         self.assertEqual(response_editar.status_code, 302)
         tasa.refresh_from_db()
-        self.assertEqual(float(tasa.tasa_compra), 7600.5)
-        self.assertEqual(float(tasa.tasa_venta), 7700.75)
+        self.assertEqual(tasa.tasa_compra, Decimal('7000'))
+        self.assertEqual(tasa.tasa_venta, Decimal('7100'))
+        self.assertEqual(tasa.fecha_actualizacion, fecha_original)
+        nueva = TasaCambio.objects.filter(moneda=moneda).first()
+        self.assertNotEqual(nueva.pk, tasa.pk)
+        self.assertEqual(nueva.tasa_compra, Decimal('7600.5'))
+        self.assertEqual(nueva.tasa_venta, Decimal('7700.75'))
+        self.assertEqual(nueva.usuario_modificador, user)
+        self.assertTrue(Notificacion.objects.filter(
+            usuario=user, mensaje__contains='7000.0000 → 7600',
+        ).exists())
         transaccion_pendiente.refresh_from_db()
         transaccion_otra_divisa.refresh_from_db()
         transaccion_no_pendiente.refresh_from_db()
@@ -196,7 +205,7 @@ class DivisasTestCase(TestCase):
             '/divisas/gestion-tasas/',
             {
                 'action': 'editar_tasa',
-                'tasa_id': str(tasa.pk),
+                'tasa_id': str(nueva.pk),
                 'moneda': str(moneda.pk),
                 'tasa_base_compra': '7650.5',
                 'margen_compra': '50',
@@ -210,23 +219,35 @@ class DivisasTestCase(TestCase):
         response_sin_cambios = gestion_divisas_view(sin_cambios_request)
 
         self.assertEqual(response_sin_cambios.status_code, 302)
+        self.assertEqual(moneda.tasas.count(), 2)
         transaccion_sin_cambio.refresh_from_db()
         self.assertEqual(
             transaccion_sin_cambio.estado,
             Transaccion.ESTADO_PENDIENTE,
         )
 
-        delete_request = factory.post(
-            '/divisas/gestion-tasas/',
-            {'action': 'eliminar_tasa', 'tasa_id': str(tasa.pk)}
+        self.client.force_login(user, backend='django.contrib.auth.backends.ModelBackend')
+        respuesta_edicion_vieja = self.client.post(
+            reverse('gestion_divisas'), {**editar_request.POST.dict(), 'tasa_base_compra': '7925'},
+            follow=True,
         )
-        delete_request.user = user
-        delete_request.session = {}
-        delete_request._messages = FallbackStorage(delete_request)
-        response_delete = gestion_divisas_view(delete_request)
+        self.assertContains(respuesta_edicion_vieja, 'Ya hay otra cotización vigente')
+        self.assertEqual(moneda.tasas.count(), 2)
 
-        self.assertEqual(response_delete.status_code, 302)
-        self.assertFalse(TasaCambio.objects.filter(pk=tasa.pk).exists())
+    def test_editar_cotizacion_desde_admin_tambien_conserva_la_version(self):
+        admin = User.objects.create_superuser(username='admin_tasas', password='password123')
+        tasa = TasaCambio.objects.create(moneda=self.moneda, tasa_compra=7000, tasa_venta=7100)
+        self.client.force_login(admin, backend='django.contrib.auth.backends.ModelBackend')
+        respuesta = self.client.post(
+            reverse('admin:divisas_tasacambio_change', args=[tasa.pk]),
+            {'tasa_compra': '7020', 'tasa_venta': '7120', '_save': 'Guardar'},
+        )
+        self.assertEqual(respuesta.status_code, 302)
+        tasa.refresh_from_db()
+        self.assertEqual(tasa.tasa_venta, Decimal('7100'))
+        vigente = self.moneda.tasas.first()
+        self.assertEqual(vigente.tasa_venta, Decimal('7120'))
+        self.assertEqual(vigente.usuario_modificador, admin)
 
     def test_nueva_cotizacion_cancela_y_se_visualiza_en_historial(self):
         user = User.objects.create_user(
