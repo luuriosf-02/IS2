@@ -66,6 +66,65 @@ class CajasActualizadasTest(TestCase):
         self.assertEqual(self.saldos()[self.usd.pk], Decimal('600'))
         self.assertEqual(self.saldos()[self.pyg.pk], Decimal('220000'))
 
+    def test_cambio_entre_dos_monedas_asignadas_en_la_apertura(self):
+        recibida = Moneda.objects.create(codigo='AAA', nombre='Divisa A', simbolo='A')
+        entregada = Moneda.objects.create(codigo='BBB', nombre='Divisa B', simbolo='B')
+        TasaCambio.objects.create(moneda=recibida, tasa_compra=7800, tasa_venta=8000)
+        TasaCambio.objects.create(moneda=entregada, tasa_compra=8500, tasa_venta=9000)
+        services.cerrar_caja(self.cajero, self.caja.pk, self.saldos())
+        montos = {**self.montos, recibida.pk: Decimal('0'), entregada.pk: Decimal('100')}
+        self.caja = services.abrir_caja(self.admin, self.cajero, montos)
+        services.aceptar_caja(self.cajero, self.caja.pk, montos)
+        self.client.force_login(self.cajero)
+        url = reverse('cajas:cambio', args=[self.caja.pk])
+        response = self.client.post(url, {
+            'accion': 'calcular', 'moneda_recibida': recibida.pk,
+            'moneda_entregada': entregada.pk, 'monto': '100', 'clave': str(uuid.uuid4()),
+        })
+        self.assertEqual(response.context['cotizacion']['resultado'], Decimal('86.67'))
+        token = response.context['confirmacion'].initial['cotizacion']
+        antes = self.saldos()
+        response = self.client.post(url, {'accion': 'confirmar', 'cotizacion': token})
+        self.assertEqual(response.status_code, 302)
+        cambio = CambioCaja.objects.get()
+        self.assertEqual(cambio.tipo_tasa, 'cruce')
+        self.assertEqual(cambio.tasa, Decimal('7800'))
+        self.assertEqual(cambio.tasa_venta_cruzada, Decimal('9000'))
+        self.assertEqual(services.confirmar_cambio(self.cajero, self.caja.pk, token).pk, cambio.pk)
+        self.assertEqual(self.saldos(), {**antes, recibida.pk: Decimal('100'), entregada.pk: Decimal('13.33')})
+        services.anular_cambio(self.cajero, cambio.pk, 'Corrección')
+        self.assertEqual(self.saldos(), antes)
+
+    def test_moneda_nueva_fuera_de_la_apertura_no_puede_agregarse(self):
+        nueva = Moneda.objects.create(codigo='NEW', nombre='Divisa nueva', simbolo='N')
+        TasaCambio.objects.create(moneda=nueva, tasa_compra=8500, tasa_venta=9000)
+        with self.assertRaisesMessage(ValidationError, 'incluidas en la apertura de caja'):
+            self.token(self.usd, nueva, '100')
+        with self.assertRaisesMessage(ValidationError, 'La moneda no pertenece'):
+            services.registrar_movimiento(
+                self.cajero, self.caja.pk, nueva.pk, 'ingreso', '100', 'Ingreso de efectivo', uuid.uuid4(),
+            )
+        self.assertNotIn(nueva.pk, self.saldos())
+        self.client.force_login(self.cajero)
+        response = self.client.post(reverse('cajas:cambio', args=[self.caja.pk]), {
+            'accion': 'calcular', 'moneda_recibida': nueva.pk,
+            'moneda_entregada': self.usd.pk, 'monto': '100', 'clave': str(uuid.uuid4()),
+        })
+        self.assertIn('moneda_recibida', response.context['form'].errors)
+
+    def test_cambio_cruzado_revalida_tasa_de_venta(self):
+        eur = Moneda.objects.create(codigo='XEU', nombre='Euro de prueba', simbolo='E')
+        tasa = TasaCambio.objects.create(moneda=eur, tasa_compra=8500, tasa_venta=9000)
+        services.cerrar_caja(self.cajero, self.caja.pk, self.saldos())
+        montos = {**self.montos, eur.pk: Decimal('100')}
+        self.caja = services.abrir_caja(self.admin, self.cajero, montos)
+        services.aceptar_caja(self.cajero, self.caja.pk, montos)
+        token = self.token(self.usd, eur, '100')
+        tasa.tasa_venta = Decimal('9000.0001')
+        tasa.save()
+        with self.assertRaisesMessage(ValidationError, 'Volvé a calcular'):
+            services.confirmar_cambio(self.cajero, self.caja.pk, token)
+
     def test_insuficiente_no_cambia_nada(self):
         antes = self.saldos()
         with self.assertRaises(ValidationError):

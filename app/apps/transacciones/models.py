@@ -79,6 +79,12 @@ class Transaccion(models.Model):
         blank=True,
         verbose_name="Tipo de operación",
     )
+    tasa_aplicada = models.DecimalField(
+        "Tasa aplicada", max_digits=12, decimal_places=4, null=True, blank=True,
+    )
+    tasa_base_aplicada = models.DecimalField(
+        "Tasa base aplicada", max_digits=12, decimal_places=4, null=True, blank=True,
+    )
     moneda = models.ForeignKey(
         Moneda,
         on_delete=models.PROTECT,

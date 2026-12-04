@@ -51,7 +51,7 @@ class SaldoCaja(models.Model):
         ordering = ['moneda__codigo']
         constraints = [
             models.UniqueConstraint(fields=['caja', 'moneda'], name='saldo_unico_caja_moneda'),
-            models.CheckConstraint(check=Q(inicial__gte=0) & Q(actual__gte=0), name='saldos_caja_no_negativos'),
+            models.CheckConstraint(check=Q(inicial__gte=0, actual__gte=0), name='saldos_caja_no_negativos'),
             models.CheckConstraint(check=Q(contado__isnull=True) | Q(contado__gte=0), name='conteo_caja_no_negativo'),
         ]
 
@@ -92,7 +92,8 @@ class CambioCaja(models.Model):
     monto_recibido = models.DecimalField(max_digits=18, decimal_places=2)
     monto_entregado = models.DecimalField(max_digits=18, decimal_places=2)
     tasa = models.DecimalField(max_digits=12, decimal_places=4)
-    tipo_tasa = models.CharField(max_length=6, choices=[('compra', 'Compra'), ('venta', 'Venta')])
+    tasa_venta_cruzada = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    tipo_tasa = models.CharField(max_length=6, choices=[('compra', 'Compra'), ('venta', 'Venta'), ('cruce', 'Cruce')])
     referencia = models.CharField(max_length=100, blank=True)
     clave = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
@@ -106,7 +107,11 @@ class CambioCaja(models.Model):
         constraints = [
             models.CheckConstraint(check=Q(monto_recibido__gt=0) & Q(monto_entregado__gt=0) & Q(tasa__gt=0), name='cambio_importes_positivos'),
             models.CheckConstraint(check=~Q(moneda_recibida=models.F('moneda_entregada')), name='cambio_monedas_distintas'),
-            models.CheckConstraint(check=Q(tipo_tasa__in=['compra', 'venta']), name='cambio_tipo_tasa_valido'),
+            models.CheckConstraint(
+                check=Q(tipo_tasa__in=['compra', 'venta'], tasa_venta_cruzada__isnull=True) |
+                Q(tipo_tasa='cruce', tasa_venta_cruzada__isnull=False, tasa_venta_cruzada__gt=0),
+                name='cambio_tipo_tasa_valido',
+            ),
         ]
 
 

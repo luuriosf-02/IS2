@@ -1,6 +1,8 @@
 import uuid
 from decimal import Decimal
 from django import forms
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from apps.divisas.models import Moneda
 from .models import MovimientoCaja
 
@@ -37,10 +39,6 @@ class MovimientoForm(forms.Form):
 
 class AnulacionForm(forms.Form):
     motivo = forms.CharField(max_length=2000, widget=forms.Textarea(attrs={'rows': 3}))
-
-
-from django.contrib.auth import get_user_model
-from django.db.models import Q
 
 
 class AperturaForm(ConteoForm):

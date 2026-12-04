@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.test import TestCase, RequestFactory
 from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -44,7 +46,6 @@ class DivisasTestCase(TestCase):
 
     def test_analista_puede_acceder_por_profile_role(self):
         """El acceso debe validarse con el rol guardado en Profile, no solo con grupos de Django."""
-        factory = RequestFactory()
         user = User.objects.create_user(
             username='analista_perfil',
             email='analista@example.com',
@@ -53,16 +54,12 @@ class DivisasTestCase(TestCase):
         )
         Profile.objects.create(user=user, role='Analista Cambiario')
 
-        request = factory.get('/divisas/gestion-tasas/')
-        request.user = user
-
-        response = gestion_divisas_view(request)
+        self.client.force_login(user, backend='django.contrib.auth.backends.ModelBackend')
+        response = self.client.get(reverse('gestion_divisas'))
 
         self.assertEqual(response.status_code, 200)
 
-    def test_crear_moneda_y_tasa_desde_la_vista(self):
-        """La vista debe permitir dar de alta monedas y luego asignarles tasas desde las monedas existentes."""
-        factory = RequestFactory()
+    def test_crear_moneda_con_cotizacion_inicial(self):
         user = User.objects.create_user(
             username='analista_crear',
             email='analista.crear@example.com',
@@ -71,37 +68,33 @@ class DivisasTestCase(TestCase):
         )
         Profile.objects.create(user=user, role='Analista Cambiario')
 
-        moneda_request = factory.post(
-            '/divisas/gestion-tasas/',
-            {
-                'action': 'crear_moneda',
-                'codigo': 'EUR',
-                'nombre': 'Euro',
-                'simbolo': '€',
-                'activa': 'on',
-            }
-        )
-        moneda_request.user = user
-        response_moneda = gestion_divisas_view(moneda_request)
+        self.client.force_login(user, backend='django.contrib.auth.backends.ModelBackend')
+        url = reverse('gestion_divisas')
+        datos = {
+            'action': 'crear_moneda',
+            'codigo': 'EUR',
+            'nombre': 'Euro',
+            'simbolo': '€',
+            'activa': 'on',
+            'inicial-tasa_base_compra': '7200.1234',
+            'inicial-margen_compra': '7200.1234',
+            'inicial-tasa_base_venta': '7300.5678',
+            'inicial-margen_venta': '100',
+        }
+        respuesta_invalida = self.client.post(url, datos)
+        self.assertContains(respuesta_invalida, 'El margen debe ser menor que la tasa base de compra.')
+        self.assertFalse(Moneda.objects.filter(codigo='EUR').exists())
 
-        self.assertEqual(response_moneda.status_code, 302)
-        self.assertTrue(Moneda.objects.filter(codigo='EUR', nombre='Euro').exists())
-
-        moneda = Moneda.objects.get(codigo='EUR')
-        tasa_request = factory.post(
-            '/divisas/gestion-tasas/',
-            {
-                'action': 'crear_tasa',
-                'moneda': str(moneda.pk),
-                'tasa_compra': '7200.1234',
-                'tasa_venta': '7300.5678',
-            }
-        )
-        tasa_request.user = user
-        response_tasa = gestion_divisas_view(tasa_request)
-
-        self.assertEqual(response_tasa.status_code, 302)
-        self.assertTrue(TasaCambio.objects.filter(moneda=moneda).exists())
+        datos['inicial-margen_compra'] = '50'
+        self.assertRedirects(self.client.post(url, datos), url, fetch_redirect_response=False)
+        tasa = TasaCambio.objects.get(moneda__codigo='EUR')
+        self.assertEqual(tasa.usuario_modificador, user)
+        self.assertEqual(tasa.tasa_base_compra, Decimal('7200.1234'))
+        self.assertEqual(tasa.margen_compra, Decimal('50'))
+        self.assertEqual(tasa.tasa_compra, Decimal('7150.1234'))
+        self.assertEqual(tasa.tasa_base_venta, Decimal('7300.5678'))
+        self.assertEqual(tasa.margen_venta, Decimal('100'))
+        self.assertEqual(tasa.tasa_venta, Decimal('7400.5678'))
 
     def test_editar_y_eliminar_tasa_desde_la_vista(self):
         """La vista debe permitir modificar y borrar una tasa existente."""
@@ -168,8 +161,10 @@ class DivisasTestCase(TestCase):
                 'action': 'editar_tasa',
                 'tasa_id': str(tasa.pk),
                 'moneda': str(moneda.pk),
-                'tasa_compra': '7600.5',
-                'tasa_venta': '7700.75',
+                'tasa_base_compra': '7650.5',
+                'margen_compra': '50',
+                'tasa_base_venta': '7600.75',
+                'margen_venta': '100',
             }
         )
         editar_request.user = user
@@ -203,8 +198,10 @@ class DivisasTestCase(TestCase):
                 'action': 'editar_tasa',
                 'tasa_id': str(tasa.pk),
                 'moneda': str(moneda.pk),
-                'tasa_compra': '7600.5',
-                'tasa_venta': '7700.75',
+                'tasa_base_compra': '7650.5',
+                'margen_compra': '50',
+                'tasa_base_venta': '7600.75',
+                'margen_venta': '100',
             }
         )
         sin_cambios_request.user = user
@@ -278,8 +275,10 @@ class DivisasTestCase(TestCase):
             {
                 'action': 'crear_tasa',
                 'moneda': str(self.moneda.pk),
-                'tasa_compra': '7200',
-                'tasa_venta': '7300',
+                'tasa_base_compra': '7250',
+                'margen_compra': '50',
+                'tasa_base_venta': '7200',
+                'margen_venta': '100',
             },
         )
 

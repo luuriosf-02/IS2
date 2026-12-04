@@ -12,6 +12,7 @@ from apps.clientes.models import Cliente
 from apps.divisas.models import Moneda, TasaCambio
 from apps.facturacion.models import FacturaElectronica
 from apps.payments.models import ClienteStripeCustomer, MedioPago
+from apps.users.models import Profile
 
 from .models import Transaccion
 
@@ -130,6 +131,8 @@ class TransaccionLifecycleTest(TestCase):
             moneda=self.usd,
             tasa_compra=7000,
             tasa_venta=7100,
+            tasa_base_compra=7050,
+            tasa_base_venta=7000,
             usuario_modificador=usuario,
         )
         self.client.force_login(usuario)
@@ -173,6 +176,8 @@ class TransaccionLifecycleTest(TestCase):
         transaccion = Transaccion.objects.get()
         transaccion.refresh_from_db()
         self.assertEqual(transaccion.estado, Transaccion.ESTADO_PAGADA)
+        self.assertEqual(transaccion.tasa_aplicada, Decimal('7100'))
+        self.assertEqual(transaccion.tasa_base_aplicada, Decimal('7000'))
         self.assertEqual(transaccion.medio_pago, self.medio_pago)
         self.assertEqual(transaccion.stripe_payment_intent_id, "pi_transaccion_test")
         self.assertIsNotNone(transaccion.fecha_finalizacion)
@@ -207,6 +212,8 @@ class TransaccionLifecycleTest(TestCase):
         self.assertIsNone(transaccion.medio_pago)
         self.assertIsNone(transaccion.fecha_finalizacion)
         self.assertEqual(transaccion.cantidad_divisa, Decimal("12.50"))
+        self.assertEqual(transaccion.tasa_aplicada, Decimal('7000'))
+        self.assertEqual(transaccion.tasa_base_aplicada, Decimal('7050'))
 
     @patch("apps.stripe.services.stripe.PaymentIntent.create")
     def test_pago_rechazado_permanece_pendiente(self, crear_intento):
@@ -335,7 +342,9 @@ class TransaccionLifecycleTest(TestCase):
             status="succeeded",
             latest_charge=Mock(receipt_url="https://stripe.test/receipt-pendiente"),
         )
-        pendiente = self.crear_transaccion("HIST-COMPLETAR", medio_pago=None)
+        pendiente = self.crear_transaccion(
+            "HIST-COMPLETAR", medio_pago=None, tasa_aplicada=7200, tasa_base_aplicada=7150,
+        )
 
         response = self.client.post(
             reverse("transacciones:crear"),
@@ -349,6 +358,8 @@ class TransaccionLifecycleTest(TestCase):
         self.assertRedirects(response, reverse("transacciones:historial"))
         pendiente.refresh_from_db()
         self.assertEqual(pendiente.estado, Transaccion.ESTADO_PAGADA)
+        self.assertEqual(pendiente.tasa_aplicada, Decimal('7200'))
+        self.assertEqual(pendiente.tasa_base_aplicada, Decimal('7150'))
         self.assertEqual(pendiente.medio_pago, self.medio_pago)
         self.assertEqual(
             pendiente.stripe_payment_intent_id,

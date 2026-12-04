@@ -21,27 +21,33 @@
         <div class="management-column">
             <div class="card">
                 <h3 class="card-title">Crear moneda</h3>
-                <form method="POST" action="{% url 'gestion_divisas' %}">
+                <form method="POST" action="{% url 'gestion_divisas' %}" data-cotizacion data-prefijo="inicial-">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="crear_moneda">
+                    {{ moneda_form.non_field_errors }}
+                    {{ cotizacion_inicial_form.non_field_errors }}
 
                     <div class="form-grid">
                         <div class="form-field">
                             <label for="id_codigo">Código</label>
                             {{ moneda_form.codigo }}
+                            {{ moneda_form.codigo.errors }}
                         </div>
                         <div class="form-field">
                             <label for="id_simbolo">Símbolo</label>
                             {{ moneda_form.simbolo }}
+                            {{ moneda_form.simbolo.errors }}
                         </div>
                         <div class="form-field full-width">
                             <label for="id_nombre">Nombre</label>
                             {{ moneda_form.nombre }}
+                            {{ moneda_form.nombre.errors }}
                         </div>
                         <div class="checkbox-row full-width">
                             {{ moneda_form.activa }}
                             <label for="id_activa">Moneda activa</label>
                         </div>
+                        {% include 'divisas/_campos_cotizacion.html' with campos=cotizacion_inicial_form %}
                     </div>
 
                     <div class="inline-actions">
@@ -54,26 +60,21 @@
         <div class="management-column">
             <div class="card">
                 <h3 class="card-title">{% if tasa_en_edicion %}Editar cotización{% else %}Registrar cotización{% endif %}</h3>
-                <form method="POST" action="{% url 'gestion_divisas' %}">
+                <form method="POST" action="{% url 'gestion_divisas' %}" data-cotizacion>
                     {% csrf_token %}
                     <input type="hidden" name="action" value="{% if tasa_en_edicion %}editar_tasa{% else %}crear_tasa{% endif %}">
                     {% if tasa_en_edicion %}
                         <input type="hidden" name="tasa_id" value="{{ tasa_en_edicion.id }}">
                     {% endif %}
+                    {{ tasa_form.non_field_errors }}
 
                     <div class="form-grid">
                         <div class="form-field">
                             <label for="id_moneda">Divisa</label>
                             {{ tasa_form.moneda }}
+                            {{ tasa_form.moneda.errors }}
                         </div>
-                        <div class="form-field">
-                            <label for="id_tasa_compra">Precio Compra</label>
-                            {{ tasa_form.tasa_compra }}
-                        </div>
-                        <div class="form-field">
-                            <label for="id_tasa_venta">Precio Venta</label>
-                            {{ tasa_form.tasa_venta }}
-                        </div>
+                        {% include 'divisas/_campos_cotizacion.html' with campos=tasa_form %}
                     </div>
 
                     <div class="inline-actions">
@@ -135,4 +136,43 @@
         </div>
     </div>
 </div>
+<script>
+    const formatoTasa = new Intl.NumberFormat('es-PY', {maximumFractionDigits: 4});
+
+    document.querySelectorAll('[data-cotizacion]').forEach((formulario) => {
+        const prefijo = formulario.dataset.prefijo || '';
+
+        function mostrarTasas() {
+            for (const operacion of ['compra', 'venta']) {
+                const base = formulario.elements.namedItem(prefijo + 'tasa_base_' + operacion);
+                const margen = formulario.elements.namedItem(prefijo + 'margen_' + operacion);
+                const tasa = operacion === 'compra'
+                    ? base.valueAsNumber - margen.valueAsNumber
+                    : base.valueAsNumber + margen.valueAsNumber;
+                const vista = formulario.querySelector('[data-tasa-cliente="' + operacion + '"]');
+                vista.value = base.validity.valid && margen.validity.valid && tasa > 0
+                    ? '₲ ' + formatoTasa.format(tasa)
+                    : '—';
+            }
+        }
+
+        const codigo = formulario.elements.namedItem('codigo');
+        if (codigo) {
+            const margenVenta = formulario.elements.namedItem(prefijo + 'margen_venta');
+            let sugerido = false;
+            codigo.addEventListener('input', () => {
+                if (codigo.value.trim().toUpperCase() === 'USD' && margenVenta.value === '') {
+                    margenVenta.value = '100';
+                    sugerido = true;
+                } else if (codigo.value.trim().toUpperCase() !== 'USD' && sugerido) {
+                    margenVenta.value = '';
+                    sugerido = false;
+                }
+            });
+            margenVenta.addEventListener('input', () => { sugerido = false; });
+        }
+        formulario.addEventListener('input', mostrarTasas);
+        mostrarTasas();
+    });
+</script>
 {% endblock %}

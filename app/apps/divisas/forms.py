@@ -1,4 +1,8 @@
+from decimal import Decimal
+
 from django import forms
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from .models import Moneda, TasaCambio
 
 
@@ -13,13 +17,45 @@ class MonedaForm(forms.ModelForm):
             'activa': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
+    def clean_codigo(self):
+        return self.cleaned_data['codigo'].upper()
 
-class TasaCambioForm(forms.ModelForm):
+
+class CotizacionInicialForm(forms.ModelForm):
     class Meta:
         model = TasaCambio
-        fields = ['moneda', 'tasa_compra', 'tasa_venta']
-        widgets = {
-            'moneda': forms.Select(attrs={'class': 'form-select'}),
-            'tasa_compra': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.0001', 'placeholder': 'Ej: 7300'}),
-            'tasa_venta': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.0001', 'placeholder': 'Ej: 7400'}),
-        }
+        fields = ['tasa_base_compra', 'margen_compra', 'tasa_base_venta', 'margen_venta']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for nombre in CotizacionInicialForm.Meta.fields:
+            campo = self.fields[nombre]
+            campo.required = True
+            campo.min_value = Decimal('0.0001') if nombre.startswith('tasa_base') else Decimal('0')
+            campo.validators.append(MinValueValidator(campo.min_value))
+            campo.widget.attrs.update({'class': 'form-control', 'min': str(campo.min_value), 'step': '0.0001'})
+
+    def clean(self):
+        datos = super().clean()
+        for operacion in ('compra', 'venta'):
+            base = datos.get(f'tasa_base_{operacion}')
+            margen = datos.get(f'margen_{operacion}')
+            if base is None or margen is None:
+                continue
+            tasa = base - margen if operacion == 'compra' else base + margen
+            if tasa <= 0:
+                self.add_error('margen_compra', 'El margen debe ser menor que la tasa base de compra.')
+                continue
+            try:
+                self._meta.model._meta.get_field(f'tasa_{operacion}').clean(tasa, self.instance)
+            except ValidationError as error:
+                self.add_error(f'margen_{operacion}', error)
+            else:
+                setattr(self.instance, f'tasa_{operacion}', tasa)
+        return datos
+
+
+class TasaCambioForm(CotizacionInicialForm):
+    class Meta(CotizacionInicialForm.Meta):
+        fields = ['moneda', *CotizacionInicialForm.Meta.fields]
+        widgets = {'moneda': forms.Select(attrs={'class': 'form-select'})}
