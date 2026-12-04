@@ -52,6 +52,7 @@ class FacturaElectronica(models.Model):
     documento = models.JSONField(default=dict)
     respuesta = models.JSONField(default=dict)
     error = models.TextField(blank=True)
+    aprobacion_notificada = models.BooleanField(default=False)
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
 

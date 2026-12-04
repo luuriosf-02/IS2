@@ -190,6 +190,49 @@ class FacturaSeguraServiceTests(SimpleTestCase):
             services.generar_de({})
         post.assert_not_called()
 
+    @patch("apps.facturacion.services.get_estado_sifen")
+    def test_consultar_estado_sifen_devuelve_estado_legible(self, get_state):
+        get_state.return_value = {
+            "code": 0,
+            "results": [{"estado_sifen": "Aprobado", "estado_can": "", "estado_inu": ""}],
+        }
+
+        self.assertEqual(services.consultar_estado_sifen("cdc-1"), "Aprobado")
+
+    @patch("apps.facturacion.services.send_mail")
+    @patch("apps.facturacion.services.consultar_estado_sifen", return_value="Aprobado")
+    def test_notifica_aprobacion_con_links_kude_xml(self, consultar, send_mail):
+        cliente = SimpleNamespace(
+            nombre_razon_social="Cliente prueba",
+            email="cliente@example.test",
+            creado_por_id=None,
+            creado_por=None,
+            pk=999,
+        )
+        transaccion = SimpleNamespace(cliente=cliente)
+        factura = SimpleNamespace(
+            pk=12,
+            cdc="1" * 44,
+            estado="emitida",
+            aprobacion_notificada=False,
+            numero_documento="0000292",
+            transaccion_id=1,
+            transaccion=transaccion,
+            cambio_caja=None,
+            save=Mock(),
+        )
+
+        with patch.object(
+            services.UserClientLink.objects,
+            "filter",
+            return_value=Mock(exclude=Mock(return_value=Mock(values_list=Mock(return_value=[])))),
+        ):
+            enviado = services.notificar_aprobacion_sifen(factura)
+
+        self.assertTrue(enviado)
+        self.assertIn("kude", send_mail.call_args.kwargs["message"])
+        self.assertIn("xml", send_mail.call_args.kwargs["message"])
+
 
 @override_settings(
     FS_D_NUM_TIM="80002247",
@@ -1224,3 +1267,46 @@ class CreditNoteRefundRequestTests(TestCase):
 
         with self.assertRaisesRegex(ValueError, "no se puede cambiar"):
             refund_transaction(self.transaction, "Otro motivo")
+
+    @override_settings(FS_D_RUC_EM="80002247")
+    @patch("apps.facturacion.views.services.dwn_kude")
+    @patch("apps.facturacion.views.services.dwn_xml")
+    @patch("apps.facturacion.views.services.get_estado_sifen")
+    def test_client_can_download_cash_exchange_invoice(self, get_state, download_xml, download_kude):
+        caja = Caja.objects.create(cajero=self.user)
+        cambio = CambioCaja.objects.create(
+            caja=caja,
+            cliente=self.client_record,
+            moneda_recibida=self.pyg,
+            moneda_entregada=self.usd,
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tasa="8000.0000",
+            tipo_tasa="venta",
+            creado_por=self.user,
+        )
+        factura_caja = FacturaElectronica.objects.create(
+            cambio_caja=cambio,
+            tipo_documento=FacturaElectronica.TIPO_FACTURA,
+            numero_documento="0000292",
+            cdc="9" * 44,
+            estado=FacturaElectronica.ESTADO_EMITIDA,
+        )
+        get_state.return_value = {
+            "code": 0,
+            "results": [{"estado_sifen": "Aprobado", "estado_can": ""}],
+        }
+        download_kude.return_value = b"%PDF-caja"
+        download_xml.return_value = b"<xml-caja/>"
+
+        kude_response = self.client.get(
+            reverse("facturacion:descargar", args=(factura_caja.pk, "kude"))
+        )
+        xml_response = self.client.get(
+            reverse("facturacion:descargar", args=(factura_caja.pk, "xml"))
+        )
+
+        self.assertEqual(kude_response.status_code, 200)
+        self.assertEqual(kude_response.content, b"%PDF-caja")
+        self.assertEqual(xml_response.status_code, 200)
+        self.assertEqual(xml_response.content, b"<xml-caja/>")

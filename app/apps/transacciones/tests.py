@@ -415,7 +415,8 @@ class TransaccionLifecycleTest(TestCase):
         self.assertIsNone(transaccion.medio_pago)
         self.assertFalse(transaccion.receipt_url)
 
-    def test_historial_separa_operaciones_con_pago_y_sin_pago(self):
+    @patch("apps.transacciones.views.facturacion_services.consultar_estado_sifen", return_value="Aprobado")
+    def test_historial_separa_operaciones_con_pago_y_sin_pago(self, consultar_sifen):
         pendiente = self.crear_transaccion("HIST-PENDIENTE")
         cancelada = self.crear_transaccion(
             "HIST-CANCELADA",
@@ -466,6 +467,8 @@ class TransaccionLifecycleTest(TestCase):
             list(response.context["transacciones_finalizadas"].values_list("pk", flat=True)),
             [pagada.pk],
         )
+        self.assertContains(response, "Estado SIFEN: Aprobado")
+        consultar_sifen.assert_called_once_with(factura.cdc)
 
     @patch("apps.stripe.services.stripe.PaymentMethod.list")
     def test_historial_sincroniza_y_muestra_cuenta_bancaria_de_stripe(
@@ -568,6 +571,49 @@ class TransaccionLifecycleTest(TestCase):
             "https://stripe.test/receipt-pendiente",
         )
         emitir_factura.assert_called_once_with(pendiente)
+
+    @patch("apps.transacciones.views.facturacion_services.consultar_estado_sifen", return_value="Aprobado")
+    def test_historial_muestra_solo_cambios_caja_del_cliente(self, consultar_sifen):
+        from apps.cajas.models import Caja, CambioCaja
+
+        cajero = get_user_model().objects.create_user(username="cajero_historial_caja")
+        caja = Caja.objects.create(cajero=cajero)
+        propio = CambioCaja.objects.create(
+            caja=caja,
+            cliente=self.cliente,
+            moneda_recibida=self.pyg,
+            moneda_entregada=self.usd,
+            monto_recibido="800000.00",
+            monto_entregado="100.00",
+            tasa="8000.0000",
+            tipo_tasa="venta",
+            creado_por=cajero,
+            referencia="CAJA-PROPIO",
+        )
+        otro_cliente = Cliente.objects.create(
+            nombre_razon_social="Otro cliente",
+            documento="otro-cliente-caja",
+            activo=True,
+        )
+        CambioCaja.objects.create(
+            caja=caja,
+            cliente=otro_cliente,
+            moneda_recibida=self.usd,
+            moneda_entregada=self.pyg,
+            monto_recibido="50.00",
+            monto_entregado="400000.00",
+            tasa="8000.0000",
+            tipo_tasa="compra",
+            creado_por=cajero,
+            referencia="CAJA-AJENO",
+        )
+
+        response = self.client.get(reverse("transacciones:historial"))
+
+        self.assertContains(response, "Pagos y cambios realizados en caja")
+        self.assertContains(response, "CAJA-PROPIO")
+        self.assertNotContains(response, "CAJA-AJENO")
+        self.assertIn(propio, response.context["cambios_caja"])
 
     def crear_transaccion(self, referencia, **kwargs):
         datos = {

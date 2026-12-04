@@ -37,6 +37,48 @@
             </div>
         {% endif %}
 
+        {% if cambios_caja %}
+            <section class="transaction-history-section transaction-history-section--completed" aria-labelledby="caja-title">
+                <h2 id="caja-title">Pagos y cambios realizados en caja</h2>
+                <div class="table-wrapper">
+                    <table class="links-table">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Operación</th>
+                                <th>Entregado</th>
+                                <th>Recibido</th>
+                                <th>Tasa</th>
+                                <th>Estado SIFEN / factura</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for cambio in cambios_caja %}
+                                <tr>
+                                    <td>{{ cambio.fecha|date:"d/m/Y H:i" }}</td>
+                                    <td>{% if cambio.anulado_en %}Cambio anulado{% else %}Cambio completado{% endif %}<br><small>Caja #{{ cambio.caja_id }}{% if cambio.referencia %} · {{ cambio.referencia }}{% endif %}</small></td>
+                                    <td>{{ cambio.monto_recibido|floatformat:2 }} {{ cambio.moneda_recibida.codigo }}</td>
+                                    <td>{{ cambio.monto_entregado|floatformat:2 }} {{ cambio.moneda_entregada.codigo }}</td>
+                                    <td>{{ cambio.tasa|floatformat:4 }} PYG/divisa</td>
+                                    <td>
+                                        {% if cambio.factura %}
+                                            {% if cambio.factura.estado_sifen %}<strong>{{ cambio.factura.estado_sifen }}</strong><br>{% endif %}
+                                            Factura {{ cambio.factura.numero_documento }}
+                                            {% if cambio.factura.estado_sifen == 'Aprobado' or cambio.factura.estado_sifen == 'Aprobado con observación' %}
+                                                <br><a href="{% url 'facturacion:descargar' cambio.factura.pk 'kude' %}">KuDE</a> · <a href="{% url 'facturacion:descargar' cambio.factura.pk 'xml' %}">XML</a>
+                                            {% endif %}
+                                        {% else %}
+                                            Sin factura
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        {% endif %}
+
         {% if transacciones_finalizadas %}
             <section class="transaction-history-section transaction-history-section--completed" aria-labelledby="finalizadas-title">
                 <h2 id="finalizadas-title">Operaciones finalizadas</h2>

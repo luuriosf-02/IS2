@@ -94,6 +94,7 @@ def descargar_documento(request, factura_id, formato):
         acceso |= Q(cambio_caja__isnull=False)
     if cliente is not None and cliente.activo:
         acceso |= Q(transaccion__cliente=cliente)
+        acceso |= Q(cambio_caja__cliente=cliente)
 
     facturas_accesibles = FacturaElectronica.objects.select_related(
         "transaccion", "cambio_caja"

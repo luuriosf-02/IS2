@@ -69,6 +69,11 @@ def detalle(request, pk):
              if documento.tipo_documento == 'factura'),
             None,
         )
+        if cambio.factura is not None:
+            cambio.factura.estado_sifen = facturacion_services.consultar_estado_sifen(
+                cambio.factura.cdc
+            )
+            facturacion_services.notificar_aprobacion_sifen(cambio.factura)
     return render(request, 'cajas/detalle.html', {'caja': caja, 'saldos': caja.saldos.select_related('moneda'), 'pagina': Paginator(movimientos, 25).get_page(request.GET.get('page')), 'filtro_moneda': moneda, 'filtro_tipo': tipo, 'filtro_estado': estado, 'puede_operar_esta_caja': caja.cajero_id == request.user.pk, 'cambios': cambios, 'conteos_iniciales': caja.conteos_iniciales.prefetch_related('detalles__moneda')})
 
 

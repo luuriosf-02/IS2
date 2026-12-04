@@ -25,6 +25,8 @@ from apps.stripe.services import (
     sync_customer_payment_methods,
 )
 from apps.users.client_selection import get_selected_client
+from apps.facturacion import services as facturacion_services
+from apps.cajas.models import CambioCaja
 
 from .models import Transaccion
 
@@ -337,6 +339,15 @@ def historial_transacciones(request):
             ),
             None,
         )
+        if transaccion.documento_factura is not None:
+            transaccion.documento_factura.estado_sifen = facturacion_services.consultar_estado_sifen(
+                transaccion.documento_factura.cdc
+            )
+            facturacion_services.notificar_aprobacion_sifen(transaccion.documento_factura)
+        if transaccion.documento_nota_credito is not None:
+            transaccion.documento_nota_credito.estado_sifen = facturacion_services.consultar_estado_sifen(
+                transaccion.documento_nota_credito.cdc
+            )
         if transaccion.documento_nota_credito is not None:
             notas_credito_existentes.add(transaccion.pk)
             continue
@@ -362,6 +373,32 @@ def historial_transacciones(request):
             and dentro_del_plazo
         ):
             nota_credito_disponible_ids.add(transaccion.pk)
+
+    cambios_caja = (
+        CambioCaja.objects
+        .filter(cliente=cliente)
+        .select_related(
+            "moneda_recibida",
+            "moneda_entregada",
+            "creado_por",
+        )
+        .prefetch_related("documentos_electronicos")
+    )
+    for cambio in cambios_caja:
+        cambio.factura = next(
+            (
+                documento
+                for documento in cambio.documentos_electronicos.all()
+                if documento.tipo_documento == FacturaElectronica.TIPO_FACTURA
+            ),
+            None,
+        )
+        if cambio.factura is not None:
+            cambio.factura.estado_sifen = facturacion_services.consultar_estado_sifen(
+                cambio.factura.cdc
+            )
+            facturacion_services.notificar_aprobacion_sifen(cambio.factura)
+
     return render(
         request,
         "transacciones/historial.html",
@@ -376,5 +413,6 @@ def historial_transacciones(request):
                 activo=True,
                 stripe_payment_method_id__isnull=False,
             ),
+            "cambios_caja": cambios_caja,
         },
     )

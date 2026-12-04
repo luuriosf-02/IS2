@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import requests
 from django.conf import settings
+from django.core.mail import send_mail
+from django.urls import reverse
 from django.db import transaction as db_transaction
 from django.utils import timezone
 
@@ -709,3 +711,75 @@ def dwn_kude(ruc_emisor, cdc):
 
 def dwn_xml(ruc_emisor, cdc):
     return _download_document("dwn_xml", ruc_emisor, cdc)
+
+
+def consultar_estado_sifen(cdc):
+    """Devuelve el estado legible de un CDC sin interrumpir el historial."""
+    if not cdc:
+        return "No disponible"
+    try:
+        respuesta = get_estado_sifen(cdc, settings.FS_D_RUC_EM)
+        resultados = respuesta.get("results") or []
+        detalle = resultados[0] if resultados and isinstance(resultados[0], dict) else {}
+        if detalle.get("estado_can") == "Aprobado" or detalle.get("estado_inu") == "Aprobado":
+            return "Cancelada / inutilizada"
+        estado = detalle.get("estado_sifen")
+        return estado or "No disponible"
+    except (FacturaSeguraError, requests.RequestException):
+        return "No disponible"
+
+
+def notificar_aprobacion_sifen(factura):
+    """Notifica una sola vez a los usuarios vinculados al cliente asociado."""
+    if factura.aprobacion_notificada or factura.estado != "emitida" or not factura.cdc:
+        return False
+
+    estado = consultar_estado_sifen(factura.cdc)
+    if estado not in {"Aprobado", "Aprobado con observación"}:
+        return False
+
+    cliente = (
+        factura.transaccion.cliente
+        if factura.transaccion_id
+        else factura.cambio_caja.cliente
+    )
+    if cliente is None:
+        return False
+
+    destinatarios = set()
+    if cliente.email:
+        destinatarios.add(cliente.email)
+    if cliente.creado_por_id and cliente.creado_por.email:
+        destinatarios.add(cliente.creado_por.email)
+    destinatarios.update(
+        UserClientLink.objects.filter(
+            client=cliente,
+            status=UserClientLink.STATUS_APPROVED,
+        ).exclude(user__email="").values_list("user__email", flat=True)
+    )
+
+    if not destinatarios:
+        return False
+
+    base_url = settings.SITE_BASE_URL
+    kude_url = f"{base_url}{reverse('facturacion:descargar', args=[factura.pk, 'kude'])}"
+    xml_url = f"{base_url}{reverse('facturacion:descargar', args=[factura.pk, 'xml'])}"
+    mensaje = (
+        f"Hola {cliente.nombre_razon_social},\n\n"
+        f"Tu factura electrónica número {factura.numero_documento} fue aprobada por SIFEN.\n"
+        f"Estado: {estado}\n\n"
+        f"Descargar KuDE (PDF): {kude_url}\n"
+        f"Descargar XML: {xml_url}\n"
+    )
+
+    send_mail(
+        subject=f"Factura {factura.numero_documento} aprobada por SIFEN",
+        message=mensaje,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=sorted(destinatarios),
+        fail_silently=False,
+    )
+
+    factura.aprobacion_notificada = True
+    factura.save(update_fields=["aprobacion_notificada", "fecha_actualizacion"])
+    return True
