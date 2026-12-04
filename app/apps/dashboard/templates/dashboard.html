@@ -26,6 +26,16 @@
                         </div>
                     {% endif %}
 
+                    {% if puede_ver_reportes %}
+                        <div class="dashboard-sidebar-group">
+                            <span class="dashboard-sidebar-label">Reportes</span>
+                            <a href="{% url 'transacciones:reporte' %}" class="dashboard-sidebar-link">Transacciones</a>
+                            <a href="{% url 'transacciones:ganancias' %}" class="dashboard-sidebar-link">Ganancias</a>
+                            <a href="{% url 'transacciones:tablero_ganancias' %}" class="dashboard-sidebar-link">Tablero de ganancias</a>
+                            <a href="{% url 'evolucion_tasas' %}" class="dashboard-sidebar-link">Evolución de tasas</a>
+                        </div>
+                    {% endif %}
+
                     {% if puede_administrar_cajas %}
                         <div class="dashboard-sidebar-group">
                             <span class="dashboard-sidebar-label">Administración de cajas</span>

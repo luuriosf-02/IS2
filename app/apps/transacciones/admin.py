@@ -23,6 +23,8 @@ class TransaccionAdmin(admin.ModelAdmin):
     )
     readonly_fields = (
         "identificador",
+        "tasa_aplicada",
+        "tasa_base_aplicada",
         "fecha_creacion",
         "fecha_actualizacion",
     )

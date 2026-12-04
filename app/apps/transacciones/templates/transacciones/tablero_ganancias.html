@@ -1,0 +1,125 @@
+{% extends "layouts/base.html" %}
+{% load i18n static %}
+
+{% block title %}Tablero de ganancias | Global Exchange{% endblock %}
+
+{% block content %}
+{% include "components/navbar.html" %}
+{% language "es-ar" %}
+<div class="main-container transaction-history-page tablero-ganancias">
+    <div class="page-back">
+        <a href="{% url 'home' %}" class="btn btn-outline">Volver al inicio</a>
+    </div>
+    <header class="transaction-history-header">
+        <div>
+            <h1>Tablero de ganancias</h1>
+            <p>Ganancias de las operaciones del conversor y de los cambios en efectivo.</p>
+        </div>
+        {% if enlace_detalle %}
+            <a class="btn btn-outline" href="{{ enlace_detalle }}">Ver detalle</a>
+        {% endif %}
+    </header>
+    <section class="card transaction-history-section" aria-label="Filtros del tablero">
+        <form method="get">
+            {{ filtros.non_field_errors }}
+            <div class="form-grid">
+                {% for campo in filtros %}
+                    <div class="form-field">
+                        {{ campo.label_tag }}
+                        {{ campo }}
+                        {{ campo.errors }}
+                    </div>
+                {% endfor %}
+            </div>
+            <div class="inline-actions">
+                <button class="btn btn-primary" type="submit">Aplicar filtros</button>
+                <a class="btn btn-outline" href="{% url 'transacciones:tablero_ganancias' %}">Mes actual</a>
+            </div>
+        </form>
+    </section>
+
+    {% if enlace_detalle %}
+        <dl class="ganancias-indicadores">
+            <div class="card">
+                <dt>Ganancia total en PYG</dt>
+                <dd>{% if sin_datos and not con_datos %}Sin datos{% else %}{{ total_ganancia|floatformat:"2g" }}{% endif %}</dd>
+            </div>
+            <div class="card">
+                <dt>Operaciones con margen calculado</dt>
+                <dd>{{ con_datos }}</dd>
+            </div>
+            <div class="card">
+                <dt>Operaciones sin datos de margen</dt>
+                <dd>{{ sin_datos }}</dd>
+            </div>
+        </dl>
+
+        <div class="ganancias-graficos">
+            <section class="card" aria-labelledby="ganancias-dia">
+                <h2 id="ganancias-dia">Ganancia por día</h2>
+                <div style="position: relative; height: 240px; overflow: hidden;" data-ganancias-area hidden>
+                    <canvas style="position: absolute; inset: 0; width: 100%; height: 100%;" data-ganancias-linea aria-hidden="true"></canvas>
+                </div>
+                {% if hay_dias_sin_margen %}
+                    <p>Una × indica un día en que ninguna operación tuvo margen calculable.</p>
+                {% endif %}
+                {% if por_dia %}
+                    <details>
+                        <summary>Ver datos por día</summary>
+                        <p>Los días sin operaciones tienen ganancia cero.</p>
+                        <div class="table-wrapper">
+                            <table class="links-table">
+                                <thead>
+                                    <tr><th scope="col">Fecha</th><th scope="col">Ganancia en PYG</th><th scope="col">Operaciones sin datos</th></tr>
+                                </thead>
+                                <tbody>
+                                    {% for fila in por_dia %}
+                                        <tr>
+                                            <td>{{ fila.dia|date:"d/m/Y" }}</td>
+                                            <td>{% if fila.total is None %}Sin datos{% else %}{{ fila.total|floatformat:"2g" }}{% endif %}</td>
+                                            <td>{{ fila.sin_datos }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                {% else %}
+                    <p>No hubo operaciones pagadas en el período seleccionado.</p>
+                {% endif %}
+            </section>
+
+            <section class="card" aria-labelledby="ganancias-divisa">
+                <h2 id="ganancias-divisa">Ganancia por divisa o par de divisas</h2>
+                {% if por_divisa %}
+                    <ul class="ganancias-barras">
+                        {% for fila in por_divisa %}
+                            <li>
+                                <div class="ganancias-barra-etiqueta">
+                                    <strong>{{ fila.divisa_reporte|default:"Sin divisa" }}</strong>
+                                    <span>{% if fila.total is None %}Sin datos{% else %}{{ fila.total|floatformat:"2g" }} PYG{% endif %}</span>
+                                </div>
+                                {% if fila.total is not None %}
+                                    <div class="ganancias-barra" aria-hidden="true">
+                                        {% widthratio fila.total maximo_absoluto 50 as ancho %}
+                                        {% if fila.total < 0 %}
+                                            <span class="ganancias-barra-negativa" style="width: calc(0% - {{ ancho }}%);"></span>
+                                        {% else %}
+                                            <span style="width: {{ ancho }}%;"></span>
+                                        {% endif %}
+                                    </div>
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <p>No hay divisas con operaciones para este período.</p>
+                {% endif %}
+            </section>
+        </div>
+        {{ serie|json_script:"ganancias-serie-diaria" }}
+        <script src="{% static 'transacciones/tablero_ganancias.js' %}?v=2" defer></script>
+    {% endif %}
+</div>
+{% endlanguage %}
+{% endblock %}

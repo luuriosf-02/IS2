@@ -43,6 +43,10 @@ class TasaCambio(models.Model):
     moneda = models.ForeignKey(Moneda, on_delete=models.CASCADE, related_name='tasas')
     tasa_compra = models.DecimalField(max_digits=12, decimal_places=4)
     tasa_venta = models.DecimalField(max_digits=12, decimal_places=4)
+    tasa_base_compra = models.DecimalField("Tasa base de compra", max_digits=12, decimal_places=4, null=True, blank=True)
+    tasa_base_venta = models.DecimalField("Tasa base de venta", max_digits=12, decimal_places=4, null=True, blank=True)
+    margen_compra = models.DecimalField("Margen de compra", max_digits=12, decimal_places=4, null=True, blank=True)
+    margen_venta = models.DecimalField("Margen de venta", max_digits=12, decimal_places=4, null=True, blank=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
     usuario_modificador = models.ForeignKey(
         settings.AUTH_USER_MODEL, 

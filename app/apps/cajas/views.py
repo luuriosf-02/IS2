@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 from . import services
 from .models import Caja, MovimientoCaja
-from .forms import ConteoForm, MovimientoForm, AnulacionForm, AperturaForm, CambioForm, ConfirmarCambioForm
+from .forms import ConteoForm, CierreForm, MovimientoForm, AnulacionForm, AperturaForm, CambioForm, ConfirmarCambioForm
 
 
 def cajero_required(view):
@@ -35,7 +35,10 @@ def apertura(request):
     form = AperturaForm(request.POST if request.method == 'POST' else None)
     if request.method == 'POST' and form.is_valid():
         try:
-            caja = services.abrir_caja(request.user, form.cleaned_data['cajero'], form.montos(), form.cleaned_data['observacion'])
+            caja = services.abrir_caja(
+                request.user, form.cleaned_data['cajero'], form.montos(),
+                form.cleaned_data['observacion'], numero=form.cleaned_data['numero'],
+            )
         except ValidationError as error:
             form.add_error(None, error)
         else:
@@ -107,7 +110,7 @@ def cierre(request, pk):
         return redirect('cajas:detalle', pk=pk)
     if not caja.habilitada:
         return redirect('cajas:aceptacion', pk=pk)
-    form = ConteoForm(request.POST if request.method == 'POST' else None, caja=caja)
+    form = CierreForm(request.POST if request.method == 'POST' else None, caja=caja)
     if request.method == 'POST' and form.is_valid():
         try:
             services.cerrar_caja(request.user, pk, form.montos(), form.cleaned_data['observacion'])

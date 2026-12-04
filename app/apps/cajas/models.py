@@ -6,6 +6,11 @@ from django.db.models import Q
 
 
 class Caja(models.Model):
+    class Numero(models.IntegerChoices):
+        CAJA_1 = 1, 'Caja 1'
+        CAJA_2 = 2, 'Caja 2'
+
+    numero = models.PositiveSmallIntegerField(choices=Numero.choices, null=True, blank=True)
     cajero = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='cajas')
     abierta_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='cajas_abiertas')
     apertura = models.DateTimeField(auto_now_add=True)
@@ -18,7 +23,21 @@ class Caja(models.Model):
 
     class Meta:
         ordering = ['-apertura']
-        constraints = [models.UniqueConstraint(fields=['cajero'], condition=Q(cierre__isnull=True), name='una_caja_abierta_por_cajero')]
+        constraints = [
+            models.UniqueConstraint(fields=['cajero'], condition=Q(cierre__isnull=True), name='una_caja_abierta_por_cajero'),
+            models.UniqueConstraint(
+                fields=['numero'], condition=Q(cierre__isnull=True, numero__isnull=False),
+                name='una_apertura_vigente_por_numero_caja',
+            ),
+            models.CheckConstraint(
+                check=Q(numero__isnull=True) | Q(numero__in=[1, 2]),
+                name='numero_caja_valido',
+            ),
+        ]
+
+    @property
+    def nombre(self):
+        return self.get_numero_display() if self.numero is not None else f'Caja #{self.pk}'
 
     @property
     def habilitada(self):
@@ -33,7 +52,7 @@ class Caja(models.Model):
         return 'Abierta' if self.habilitada else 'Pendiente de aceptación'
 
     def __str__(self):
-        return f'Caja {self.pk} - {self.cajero}'
+        return f'{self.nombre} - {self.cajero}'
 
 
 class SaldoCaja(models.Model):
@@ -51,7 +70,7 @@ class SaldoCaja(models.Model):
         ordering = ['moneda__codigo']
         constraints = [
             models.UniqueConstraint(fields=['caja', 'moneda'], name='saldo_unico_caja_moneda'),
-            models.CheckConstraint(check=Q(inicial__gte=0) & Q(actual__gte=0), name='saldos_caja_no_negativos'),
+            models.CheckConstraint(check=Q(inicial__gte=0, actual__gte=0), name='saldos_caja_no_negativos'),
             models.CheckConstraint(check=Q(contado__isnull=True) | Q(contado__gte=0), name='conteo_caja_no_negativo'),
         ]
 
@@ -92,7 +111,10 @@ class CambioCaja(models.Model):
     monto_recibido = models.DecimalField(max_digits=18, decimal_places=2)
     monto_entregado = models.DecimalField(max_digits=18, decimal_places=2)
     tasa = models.DecimalField(max_digits=12, decimal_places=4)
-    tipo_tasa = models.CharField(max_length=6, choices=[('compra', 'Compra'), ('venta', 'Venta')])
+    tasa_venta_cruzada = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    tasa_base_compra = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    tasa_base_venta = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    tipo_tasa = models.CharField(max_length=6, choices=[('compra', 'Compra'), ('venta', 'Venta'), ('cruce', 'Cruce')])
     referencia = models.CharField(max_length=100, blank=True)
     clave = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
@@ -106,7 +128,11 @@ class CambioCaja(models.Model):
         constraints = [
             models.CheckConstraint(check=Q(monto_recibido__gt=0) & Q(monto_entregado__gt=0) & Q(tasa__gt=0), name='cambio_importes_positivos'),
             models.CheckConstraint(check=~Q(moneda_recibida=models.F('moneda_entregada')), name='cambio_monedas_distintas'),
-            models.CheckConstraint(check=Q(tipo_tasa__in=['compra', 'venta']), name='cambio_tipo_tasa_valido'),
+            models.CheckConstraint(
+                check=Q(tipo_tasa__in=['compra', 'venta'], tasa_venta_cruzada__isnull=True) |
+                Q(tipo_tasa='cruce', tasa_venta_cruzada__isnull=False, tasa_venta_cruzada__gt=0),
+                name='cambio_tipo_tasa_valido',
+            ),
         ]
 
 

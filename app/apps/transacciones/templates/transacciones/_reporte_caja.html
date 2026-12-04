@@ -1,0 +1,74 @@
+<section class="transaction-history-section" aria-labelledby="detalle-caja">
+    <h2 id="detalle-caja">Cambios en efectivo</h2>
+    {% if pagina_caja.object_list %}
+        <div class="table-wrapper">
+            <table class="links-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Fecha</th>
+                        <th scope="col">Referencia</th>
+                        <th scope="col">Caja</th>
+                        <th scope="col">Cajero</th>
+                        <th scope="col">Recibido</th>
+                        <th scope="col">Entregado</th>
+                        {% if ganancias %}
+                            <th scope="col">Tasas base en PYG</th>
+                            <th scope="col">Tasas aplicadas en PYG</th>
+                            <th scope="col">Ganancia en PYG</th>
+                        {% else %}
+                            <th scope="col">Estado</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cambio in pagina_caja %}
+                        <tr>
+                            <td>{{ cambio.fecha|date:"d/m/Y H:i" }}</td>
+                            <td>{% if cambio.referencia %}{{ cambio.referencia }}{% else %}Cambio #{{ cambio.pk }}{% endif %}</td>
+                            <td>{{ cambio.caja.nombre }}</td>
+                            <td>{{ cambio.creado_por.get_username }}</td>
+                            <td>{{ cambio.monto_recibido|floatformat:"2g" }} {{ cambio.moneda_recibida.codigo }}</td>
+                            <td>{{ cambio.monto_entregado|floatformat:"2g" }} {{ cambio.moneda_entregada.codigo }}</td>
+                            {% if ganancias %}
+                                <td>
+                                    {% if cambio.tipo_tasa != 'venta' %}
+                                        <div>{{ cambio.moneda_recibida.codigo }} {{ cambio.tasa_base_compra|floatformat:"-4g"|default:"—" }}</div>
+                                    {% endif %}
+                                    {% if cambio.tipo_tasa != 'compra' %}
+                                        <div>{{ cambio.moneda_entregada.codigo }} {{ cambio.tasa_base_venta|floatformat:"-4g"|default:"—" }}</div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if cambio.tipo_tasa == 'venta' %}
+                                        {{ cambio.moneda_entregada.codigo }} {{ cambio.tasa|floatformat:"-4g" }}
+                                    {% else %}
+                                        <div>{{ cambio.moneda_recibida.codigo }} {{ cambio.tasa|floatformat:"-4g" }}</div>
+                                        {% if cambio.tipo_tasa == 'cruce' %}
+                                            <div>{{ cambio.moneda_entregada.codigo }} {{ cambio.tasa_venta_cruzada|floatformat:"-4g" }}</div>
+                                        {% endif %}
+                                    {% endif %}
+                                </td>
+                                <td>{% if cambio.ganancia is None %}Sin datos{% else %}{{ cambio.ganancia|floatformat:"2g" }}{% endif %}</td>
+                            {% else %}
+                                <td>{% if cambio.anulado_en %}Anulada{% else %}Completada{% endif %}</td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if pagina_caja.has_other_pages %}
+            <nav class="inline-actions" aria-label="Páginas de cambios en efectivo">
+                {% if pagina_caja.has_previous %}
+                    <a href="?{% if parametros_caja %}{{ parametros_caja }}&amp;{% endif %}page_caja={{ pagina_caja.previous_page_number }}#detalle-caja">Anterior</a>
+                {% endif %}
+                <span>Página {{ pagina_caja.number }} de {{ pagina_caja.paginator.num_pages }}</span>
+                {% if pagina_caja.has_next %}
+                    <a href="?{% if parametros_caja %}{{ parametros_caja }}&amp;{% endif %}page_caja={{ pagina_caja.next_page_number }}#detalle-caja">Siguiente</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    {% else %}
+        <p>No hay cambios en efectivo para los filtros seleccionados.</p>
+    {% endif %}
+</section>

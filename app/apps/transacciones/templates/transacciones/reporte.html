@@ -1,0 +1,143 @@
+{% extends "layouts/base.html" %}
+{% load i18n %}
+
+{% block title %}{% if ganancias %}Reporte de ganancias{% else %}Reporte de transacciones{% endif %} | Global Exchange{% endblock %}
+
+{% block content %}
+{% include "components/navbar.html" %}
+{% language "es-ar" %}
+<main class="main-container transaction-history-page">
+    <div class="page-back">
+        <a href="{% url 'home' %}" class="btn btn-outline">Volver al inicio</a>
+    </div>
+    <h1>{% if ganancias %}Reporte de ganancias{% else %}Reporte de transacciones{% endif %}</h1>
+    <nav class="inline-actions" aria-label="Reportes">
+        <a href="{% url 'transacciones:reporte' %}" class="btn {% if ganancias %}btn-outline{% else %}btn-primary{% endif %}" {% if not ganancias %}aria-current="page"{% endif %}>Transacciones</a>
+        <a href="{% url 'transacciones:ganancias' %}" class="btn {% if ganancias %}btn-primary{% else %}btn-outline{% endif %}" {% if ganancias %}aria-current="page"{% endif %}>Ganancias</a>
+        <a href="{% url 'transacciones:tablero_ganancias' %}" class="btn btn-outline">Tablero de ganancias</a>
+    </nav>
+
+    <section class="transaction-history-section">
+        <form method="get">
+            <p>{% if ganancias %}Pagos del conversor y cambios confirmados en caja, por fecha de finalización o confirmación.{% else %}Operaciones del conversor por fecha de creación y cambios de caja por fecha de confirmación.{% endif %}</p>
+            {{ filtros.non_field_errors }}
+            <div class="form-grid">
+                {% for campo in filtros %}
+                    <div class="form-field">
+                        {{ campo.label_tag }}
+                        {{ campo }}
+                        {{ campo.errors }}
+                    </div>
+                {% endfor %}
+            </div>
+            <div class="inline-actions">
+                <button type="submit" class="btn btn-primary">Filtrar</button>
+                <a href="{{ request.path }}" class="btn btn-outline">Limpiar filtros</a>
+            </div>
+        </form>
+    </section>
+
+    {% if ganancias and resumen %}
+        <section class="transaction-history-section" aria-labelledby="resumen-ganancias">
+            <h2 id="resumen-ganancias">Ganancia por divisa o par de divisas</h2>
+            <p>
+                {% if not con_datos %}
+                    <strong>Ganancia total sin datos</strong>
+                {% else %}
+                    <strong>Ganancia calculada total Gs. {{ total_ganancia|floatformat:"2g" }}</strong>
+                {% endif %}
+                {% if sin_datos %} · Operaciones sin datos de ganancia: {{ sin_datos }}{% endif %}
+            </p>
+            <div class="table-wrapper">
+                <table class="links-table">
+                    <thead>
+                        <tr><th scope="col">Divisa</th><th scope="col">Ganancia en PYG</th><th scope="col">Operaciones sin datos</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for fila in resumen %}
+                            <tr>
+                                <td>{{ fila.divisa_reporte|default:"Sin divisa" }}</td>
+                                <td>{% if fila.total is None %}Sin datos{% else %}{{ fila.total|floatformat:"2g" }}{% endif %}</td>
+                                <td>{{ fila.sin_datos }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+
+    {% if not filtros.errors and filtros.canal.value != 'caja' %}
+        <section class="transaction-history-section" aria-labelledby="detalle-reporte">
+            <h2 id="detalle-reporte">Operaciones del conversor</h2>
+            {% if pagina.object_list %}
+                <div class="table-wrapper">
+                    <table class="links-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Fecha</th>
+                                <th scope="col">Referencia</th>
+                                <th scope="col">Cliente</th>
+                                <th scope="col">Operación del cliente</th>
+                                <th scope="col">Divisa</th>
+                                <th scope="col">Cantidad</th>
+                                <th scope="col">Importe</th>
+                                {% if ganancias %}
+                                    <th scope="col">Tasa base</th>
+                                    <th scope="col">Tasa aplicada</th>
+                                    <th scope="col">Ganancia en PYG</th>
+                                {% else %}
+                                    <th scope="col">Medio de pago</th>
+                                    <th scope="col">Estado</th>
+                                {% endif %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for operacion in pagina %}
+                                <tr>
+                                    {% if ganancias %}
+                                        <td>{{ operacion.fecha_finalizacion|date:"d/m/Y H:i"|default:"—" }}</td>
+                                    {% else %}
+                                        <td>{{ operacion.fecha_creacion|date:"d/m/Y H:i" }}</td>
+                                    {% endif %}
+                                    <td>{{ operacion.referencia }}</td>
+                                    <td>{{ operacion.cliente.nombre_razon_social }}</td>
+                                    <td>{{ operacion.get_tipo_operacion_display|default:"—" }}</td>
+                                    <td>{{ operacion.divisa.codigo|default:"—" }}</td>
+                                    <td>{{ operacion.cantidad_divisa|floatformat:"2g"|default:"—" }}</td>
+                                    <td>{{ operacion.monto|floatformat:"2g" }} {{ operacion.moneda.codigo }}</td>
+                                    {% if ganancias %}
+                                        <td>{{ operacion.tasa_base_aplicada|floatformat:"-4g"|default:"—" }}</td>
+                                        <td>{{ operacion.tasa_aplicada|floatformat:"-4g"|default:"—" }}</td>
+                                        <td>{% if operacion.ganancia is None %}Sin datos{% else %}{{ operacion.ganancia|floatformat:"2g" }}{% endif %}</td>
+                                    {% else %}
+                                        <td>{% if operacion.medio_pago %}{{ operacion.medio_pago.get_tipo_display }}{% else %}—{% endif %}</td>
+                                        <td>{{ operacion.get_estado_display }}</td>
+                                    {% endif %}
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if pagina.has_other_pages %}
+                    <nav class="inline-actions" aria-label="Páginas del reporte">
+                        {% if pagina.has_previous %}
+                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.previous_page_number }}#detalle-reporte">Anterior</a>
+                        {% endif %}
+                        <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+                        {% if pagina.has_next %}
+                            <a href="?{% if parametros %}{{ parametros }}&amp;{% endif %}page={{ pagina.next_page_number }}#detalle-reporte">Siguiente</a>
+                        {% endif %}
+                    </nav>
+                {% endif %}
+            {% else %}
+                <p>No hay operaciones para los filtros seleccionados.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+    {% if not filtros.errors and filtros.canal.value != 'conversor' %}
+        {% include "transacciones/_reporte_caja.html" %}
+    {% endif %}
+</main>
+{% endlanguage %}
+{% endblock %}

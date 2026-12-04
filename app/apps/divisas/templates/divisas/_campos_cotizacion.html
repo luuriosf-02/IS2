@@ -1,0 +1,14 @@
+{% for campo in campos %}
+    {% if campo.name != 'moneda' %}
+        <div class="form-field">
+            {{ campo.label_tag }}
+            {{ campo }}
+            {{ campo.errors }}
+        </div>
+    {% endif %}
+{% endfor %}
+<div class="form-field full-width">
+    <span>Compra al cliente: <output data-tasa-cliente="compra">—</output></span>
+    <span>Venta al cliente: <output data-tasa-cliente="venta">—</output></span>
+    <small>Importes en guaraníes por unidad de divisa, desde la perspectiva de la casa de cambio.</small>
+</div>

@@ -185,6 +185,8 @@ def crear_transaccion(request):
         cantidad_divisa=conversion["amount"],
         divisa=divisa,
         tipo_operacion=operation,
+        tasa_aplicada=conversion["rate"],
+        tasa_base_aplicada=conversion["tasa_base"],
         estado=Transaccion.ESTADO_PENDIENTE,
         referencia=f"GE-{uuid.uuid4().hex[:12].upper()}",
         descripcion=(

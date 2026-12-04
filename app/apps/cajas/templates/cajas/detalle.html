@@ -1,6 +1,6 @@
 {% extends 'cajas/base.html' %}
 {% block caja_content %}
-<h1>Caja #{{ caja.pk }}</h1>
+<h1>{{ caja.nombre }}</h1>
 <p>Cajero: {{ caja.cajero }} · Asignación: {{ caja.apertura|date:'d/m/Y H:i' }}</p>
 <p>{{ caja.observacion_apertura }}</p><p>Abierta por: {{ caja.abierta_por|default:"Sin registro (caja anterior)" }}</p>
 <div class="acciones"><a href="{% url 'cajas:lista' %}">Mis cajas</a>
@@ -18,15 +18,15 @@
 {% for dato in conteo.detalles.all %}<tr><td>{{ dato.moneda.codigo }}</td><td>{{ dato.asignado }}</td><td>{{ dato.contado }}</td><td>{{ dato.diferencia }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% empty %}<p>Todavía no hay conteos iniciales registrados.</p>{% endfor %}
-<h2>Saldos por moneda</h2>
+<h2>Verificación final de efectivo</h2>
 <div class="tabla"><table><thead><tr><th>Moneda</th><th>Inicial</th><th>Saldo calculado</th><th>Contado al cierre</th><th>Diferencia</th></tr></thead><tbody>
 {% for saldo in saldos %}<tr><td>{{ saldo.moneda.codigo }}</td><td>{{ saldo.inicial }}</td><td>{{ saldo.actual }}</td><td>{{ saldo.contado|default_if_none:'—' }}</td><td>{{ saldo.diferencia|default_if_none:'—' }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% if caja.cierre %}<p>Observación del cierre: {{ caja.observacion_cierre|default:'Sin observación' }}</p>{% endif %}
 <h2>Cambios de efectivo</h2>
 <p>Los cambios generan dos movimientos relacionados. Anular uno revierte el cambio completo.</p>
-<div class="tabla"><table><thead><tr><th>Cambio</th><th>Recibido del cliente</th><th>Entregado al cliente</th><th>Tasa PYG / divisa</th><th>Estado</th></tr></thead><tbody>
-{% for cambio in cambios %}<tr><td>#{{ cambio.pk }}</td><td>{{ cambio.monto_recibido }} {{ cambio.moneda_recibida.codigo }}</td><td>{{ cambio.monto_entregado }} {{ cambio.moneda_entregada.codigo }}</td><td>{{ cambio.tasa }} ({{ cambio.get_tipo_tasa_display }})</td><td>{% if cambio.anulado_en %}Anulado{% else %}Vigente{% endif %}</td></tr>{% empty %}<tr><td colspan="5">Sin cambios de efectivo.</td></tr>{% endfor %}
+<div class="tabla"><table><thead><tr><th>Cambio</th><th>Recibido del cliente</th><th>Entregado al cliente</th><th>Tasas en PYG</th><th>Estado</th></tr></thead><tbody>
+{% for cambio in cambios %}<tr><td>#{{ cambio.pk }}</td><td>{{ cambio.monto_recibido }} {{ cambio.moneda_recibida.codigo }}</td><td>{{ cambio.monto_entregado }} {{ cambio.moneda_entregada.codigo }}</td><td>{% if cambio.tipo_tasa == "cruce" %}Compra {{ cambio.moneda_recibida.codigo }} a {{ cambio.tasa }}<br>Venta {{ cambio.moneda_entregada.codigo }} a {{ cambio.tasa_venta_cruzada }}{% else %}{{ cambio.tasa }} ({{ cambio.get_tipo_tasa_display }}){% endif %}</td><td>{% if cambio.anulado_en %}Anulado{% else %}Vigente{% endif %}</td></tr>{% empty %}<tr><td colspan="5">Sin cambios de efectivo.</td></tr>{% endfor %}
 </tbody></table></div>
 <h2>Movimientos</h2>
 <form method="get"><label>Moneda <select name="moneda"><option value="">Todas</option>{% for saldo in saldos %}<option value="{{ saldo.moneda_id }}" {% if filtro_moneda == saldo.moneda_id|stringformat:'s' %}selected{% endif %}>{{ saldo.moneda.codigo }}</option>{% endfor %}</select></label>

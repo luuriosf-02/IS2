@@ -7,6 +7,7 @@ from django.db.models import OuterRef, Subquery
 from apps.divisas.models import Moneda, TasaCambio
 from apps.payments.models import MedioPago
 from apps.transacciones.models import Transaccion
+from apps.transacciones.permissions import puede_ver_reportes
 from apps.users.client_selection import get_selected_client
 
 PYG_CODE = 'PYG'
@@ -15,16 +16,18 @@ PYG_CODE = 'PYG'
 def get_currencies():
     latest_rate = TasaCambio.objects.filter(
         moneda=OuterRef('pk'),
-    ).order_by('-fecha_actualizacion')
+    ).order_by('-fecha_actualizacion', '-pk')
     return list(
         Moneda.objects.filter(activa=True)
         .annotate(
             compra=Subquery(latest_rate.values('tasa_compra')[:1]),
             venta=Subquery(latest_rate.values('tasa_venta')[:1]),
+            base_compra=Subquery(latest_rate.values('tasa_base_compra')[:1]),
+            base_venta=Subquery(latest_rate.values('tasa_base_venta')[:1]),
         )
         .filter(compra__isnull=False, venta__isnull=False)
         .order_by('codigo')
-        .values('codigo', 'nombre', 'simbolo', 'compra', 'venta')
+        .values('codigo', 'nombre', 'simbolo', 'compra', 'venta', 'base_compra', 'base_venta')
     )
 
 
@@ -38,12 +41,14 @@ def format_money(value):
 
 def calculate_conversion(amount, operation, currency):
     amount = Decimal(str(amount))
-    rate = currency['venta'] if operation == 'compra' else currency['compra']
+    lado_casa = 'venta' if operation == 'compra' else 'compra'
+    rate = currency[lado_casa]
 
     return {
         'amount': amount,
         'operation': operation,
         'rate': rate,
+        'tasa_base': currency[f'base_{lado_casa}'],
         'foreign_currency': currency['codigo'],
         'from_currency': currency['codigo'],
         'to_currency': PYG_CODE,
@@ -118,6 +123,7 @@ def home(request):
     context = {
         'user': request.user,
         'es_analista': es_analista,
+        'puede_ver_reportes': puede_ver_reportes(request.user),
         'es_cajero': es_cajero,
         'cliente_activo': cliente_activo,
         'medios_pago': MedioPago.objects.filter(

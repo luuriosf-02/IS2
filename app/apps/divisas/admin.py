@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import Moneda, TasaCambio, Notificacion
+from .services import guardar_version
 
 @admin.register(Moneda)
 class MonedaAdmin(admin.ModelAdmin):
@@ -12,11 +13,14 @@ class TasaCambioAdmin(admin.ModelAdmin):
     list_display = ('moneda', 'tasa_compra', 'tasa_venta', 'fecha_actualizacion', 'usuario_modificador')
     list_filter = ('moneda', 'fecha_actualizacion')
     search_fields = ('moneda__codigo', 'moneda__nombre')
+    readonly_fields = ('usuario_modificador',)
+
+    def get_readonly_fields(self, request, obj=None):
+        return (*self.readonly_fields, 'moneda') if obj else self.readonly_fields
 
     def save_model(self, request, obj, form, change):
-        if not obj.usuario_modificador:
-            obj.usuario_modificador = request.user
-        super().save_model(request, obj, form, change)
+        if not change or form.has_changed():
+            guardar_version(obj, request.user)
 
 @admin.register(Notificacion)
 class NotificacionAdmin(admin.ModelAdmin):
